@@ -334,7 +334,7 @@ Sub regrid (newSteps As Long, newBeat As Long)
     Dim part As Long, i As Long, old As Long, n As Long, at As Long, f As Double, d As Double, o As String
     old = sSteps: f = newBeat / sBeat
     For part = 0 To 2
-        o = String$(Len(pPat(part)) \ old * newSteps, "-")
+        o = String$((Len(pPat(part)) \ old) * newSteps, "-") ' * goes before \
         For i = 0 To Len(pPat(part)) - 1
             d = (i Mod old) * f
             If d = Int(d) And d < newSteps Then

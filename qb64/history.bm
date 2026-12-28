@@ -1,0 +1,219 @@
+' Earlier versions of the project, and coming back after a crash.
+' Every change is kept in its own file in versions/, next to the autosave. The
+' first line of a file is its heading: ' date time|song that was shown|what changed
+
+Function versionFolder$
+    versionFolder$ = storeFolder + "versions/"
+End Function
+
+Sub listVersions ' oldest first: the names start with the time
+    Dim f As String, i As Long
+    nVer = 0
+    If _DirExists(versionFolder$) = 0 Then MkDir versionFolder$
+    f = _Files$(versionFolder$ + "*.chip")
+    Do While Len(f)
+        addVersion f
+        For i = nVer - 1 To 1 Step -1
+            If verFile(i - 1) <= verFile(i) Then Exit For
+            Swap verFile(i - 1), verFile(i)
+        Next
+        f = _Files$
+    Loop
+End Sub
+
+Sub addVersion (f As String)
+    If nVer > UBound(verFile) Then
+        ReDim _Preserve verFile(0 To nVer * 2) As String
+        ReDim _Preserve verLabel(0 To nVer * 2) As String
+    End If
+    verFile(nVer) = f
+    nVer = nVer + 1
+End Sub
+
+' Keeps the project as it is in saved.
+Sub keepVersion (what As String)
+    Dim d As String, stamp As String, f As String, n As Long, i As Long
+    If storeFolder = "" Then Exit Sub
+    d = Date$: d = Right$(d, 4) + "-" + Left$(d, 5)
+    stamp = replaced$(d, "-", "") + "-" + replaced$(Time$, ":", "")
+    If nVer Then If Left$(verFile(nVer - 1), 15) > stamp Then stamp = Left$(verFile(nVer - 1), 15) ' the clock was set back
+    Do
+        f = stamp + "-" + Right$("0000" + num$(n), 5) + ".chip"
+        If _FileExists(versionFolder$ + f) = 0 Then Exit Do
+        n = n + 1
+    Loop
+    If writeAll&(versionFolder$ + f, "' " + d + " " + Time$ + "|" + num$(cur) + "|" + what + Chr$(10) + saved) = 0 Then Exit Sub
+    addVersion f
+    Do While nVer > MAXKEPT
+        If _FileExists(versionFolder$ + verFile(0)) Then Kill versionFolder$ + verFile(0)
+        For i = 1 To nVer - 1: verFile(i - 1) = verFile(i): Next
+        nVer = nVer - 1
+    Loop
+End Sub
+
+Sub readVersion (i As Long, head As String, text As String)
+    Dim t As String, p As Long
+    head = "": text = ""
+    If _FileExists(versionFolder$ + verFile(i)) = 0 Then Exit Sub
+    t = readAll$(versionFolder$ + verFile(i))
+    p = InStr(t, Chr$(10))
+    If p < 3 Then Exit Sub
+    head = Mid$(t, 3, p - 3): text = Mid$(t, p + 1)
+End Sub
+
+' What differs between two texts of a song, in words.
+Function changes$ (a As String, b As String)
+    Dim i As Long, k As String, o As String
+    Do
+        k = itemOf$("title|file|bpm|grid|bars|loop|gain|chords|bass|arp|drums|notes", i)
+        If k = "" Then Exit Do
+        If linesOf$(a, k) <> linesOf$(b, k) Then
+            If Len(o) Then o = o + ", "
+            o = o + itemOf$("title|file name|tempo|grid|bars|loop|loudness|chords|bass|arpeggio|drums|melody", i)
+        End If
+        i = i + 1
+    Loop
+    changes$ = o
+End Function
+
+Function linesOf$ (text As String, keyword As String)
+    Dim t As String, a As Long, b As Long, o As String
+    t = Chr$(10) + text + Chr$(10)
+    Do
+        a = InStr(a + 1, t, Chr$(10) + keyword + " ")
+        If a = 0 Then Exit Do
+        b = InStr(a + 1, t, Chr$(10))
+        o = o + Mid$(t, a, b - a)
+    Loop
+    linesOf$ = o
+End Function
+
+'--- noticing a crash. running.txt is there while the program runs, and holds its
+' process number and how many starts in a row didn't get as far as showing the songs.
+
+Function checkMark& ' the answer is that number of starts
+    Dim t As String, p As Long, pid As Long, failed As Long
+    If _FileExists(storeFolder + "running.txt") Then
+        t = readAll$(storeFolder + "running.txt")
+        p = 1
+        pid = Val(nextWord$(t, p)): failed = Val(nextWord$(t, p))
+        If isRunning&(pid) Then Exit Function ' another window has it
+        crashed = -1
+    End If
+    ownMark = -1
+    setMark failed + 1
+    checkMark& = failed
+End Function
+
+Function isRunning& (pid As Long)
+    $If WIN Then
+    $Else
+        If pid > 0 And pid <> getpid& Then isRunning& = getpgid&(pid) >= 0
+    $End If
+End Function
+
+Sub setMark (failed As Long)
+    Dim pid As Long, ok As Long
+    If ownMark = 0 Then Exit Sub
+    $If WIN Then
+    $Else
+        pid = getpid&
+    $End If
+    ok = writeAll&(storeFolder + "running.txt", num$(pid) + " " + num$(failed))
+End Sub
+
+Sub started ' the songs were shown without a crash
+    starting = 0
+    setMark 0
+End Sub
+
+Sub quit
+    If ownMark Then Kill storeFolder + "running.txt"
+    System
+End Sub
+
+'--- the window
+
+Sub openHistory
+    Dim i As Long, head As String, t As String, d As String, w As String
+    modal = "history": focus = "": verListTop = 0
+    d = Date$: d = Right$(d, 4) + "-" + Left$(d, 5)
+    For i = 0 To nVer - 1
+        readVersion i, head, t
+        w = itemOf$(head, 0)
+        If Left$(w, 10) = d Then w = Mid$(w, 12) Else w = Mid$(w, 6, 11)
+        verLabel(i) = w + "  " + itemOf$(head, 2)
+    Next
+    pickVersion nVer - 1
+End Sub
+
+Sub pickVersion (i As Long) ' shows the song that was open then
+    Dim head As String, t As String, n As Long, a As Long, b As Long
+    verSel = i: verTop = 0: verShown = "": dirty = -1
+    If i < 0 Then Exit Sub
+    readVersion i, head, t
+    t = Chr$(10) + t
+    a = 1
+    For n = 1 To Val(itemOf$(head, 1))
+        b = InStr(a + 1, t, Chr$(10) + "title ")
+        If b = 0 Then Exit For
+        a = b
+    Next
+    b = InStr(a + 1, t, Chr$(10) + "title ")
+    If b = 0 Then b = Len(t) + 1
+    verShown = Mid$(t, a + 1, b - a - 1)
+End Sub
+
+Sub goBack (i As Long)
+    Dim head As String, t As String, e As String
+    readVersion i, head, t
+    nSongs = 0
+    e = addProject$(t)
+    If Len(e) Then
+        nSongs = 0
+        e = addProject$(saved)
+        loadSong cur
+        toast "That version can't be read"
+        Exit Sub
+    End If
+    remember 0
+    histN(1) = 0
+    saved = projectText$
+    cur = _Max(0, _Min(nSongs - 1, Val(itemOf$(head, 1))))
+    keepVersion "Went back to " + Mid$(itemOf$(head, 0), 12)
+    modal = ""
+    choose cur
+    store
+    toast "Went back to " + itemOf$(head, 0) + ". Undo returns to where you were."
+End Sub
+
+Sub historyDialog
+    Dim x As Long, y As Long, w As Long, h As Long, i As Long, n As Long, shown As Long, look As Long, ry As Long, t As String
+    Const LISTW = 380
+    w = _Min(scrW - 60, 980): h = _Min(scrH - 60, 640)
+    t = "History": If crashed Then t = "The composer didn't close properly"
+    dialogBox w, h, t, x, y
+    If modal = "" Then Exit Sub
+    t = "Every change is kept, up to the last" + Str$(MAXKEPT) + ". Pick one to see the song as it was."
+    If crashed Then t = "Your songs were kept. Carry on with what is open, or pick an earlier change and go back to it."
+    textAt x + 20, y + 62, fitted$(t, w - 40, fSmall), fSmall, SOFTCOLOR
+    shown = (h - 160) \ 28
+    If hot&(x, y + 80, LISTW + 20, h - 150) Then verListTop = verListTop + Sgn(wheelY) * -Int(-Abs(wheelY) * 2)
+    verListTop = _Max(0, _Min(verListTop, nVer - shown))
+    For n = verListTop To _Min(nVer, verListTop + shown) - 1 ' newest first
+        i = nVer - 1 - n: ry = y + 82 + (n - verListTop) * 28
+        look = 3: If i = verSel Then look = 2
+        If look = 2 Then
+            roundRect x + 20, ry, LISTW - 14, 27, 6, INKCOLOR
+            textAt x + 32, ry + 13, fitted$(verLabel(i), LISTW - 34, fSmall), fSmall, BGCOLOR
+        ElseIf button&("ver" + num$(i), x + 20, ry, LISTW - 14, 27, verLabel(i), 3, fSmall) Then
+            pickVersion i
+        End If
+    Next
+    If nVer > shown Then fillRect x + LISTW + 10, y + 82 + shown * 28 * verListTop / nVer, 4, _Max(12, shown * 28 * shown / nVer), SOFTCOLOR
+    textArea x + LISTW + 24, y + 82, w - LISTW - 44, h - 152, verShown, 0, verTop
+    t = "Close": If crashed Then t = "Carry on"
+    If button&("histclose", x + w - 276, y + h - 54, 96, 36, t, 0, fBody) Then modal = "": crashed = 0
+    look = 1: If verSel < 0 Then look = 4
+    If button&("histback", x + w - 172, y + h - 54, 152, 36, "Go back to this", look, fBold) Then crashed = 0: goBack verSel
+End Sub

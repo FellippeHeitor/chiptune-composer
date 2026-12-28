@@ -129,7 +129,7 @@ End Sub
 ' A line of the test script per frame: see test/qb64-app.js
 Sub readScript
     Dim ln As String, w As String, p As Long, i As Long
-    If EOF(9) Then System
+    If EOF(9) Then quit
     Line Input #9, ln
     p = 1
     dirty = -1

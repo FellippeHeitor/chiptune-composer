@@ -14,12 +14,22 @@ Const RATE22 = 22050
 Const MAXTRACK = 63 ' melodies are 0 to MAXTRACK; these come after them:
 Const BASSPART = 100, ARPPART = 101, DRUMPART = 102
 
+Const MAXKEPT = 500 ' earlier versions on disk
+
 Const KEYSW = 58, TOPKEY = 96, LOWKEY = 36, ROWH = 15, PROWH = 17 ' highest and lowest note, row heights
 Const SIDEW = 190, PAD = 16, RULERH = 21, CHORDH = 40, PATSH = 233, BARH = 10
 
 Const BGCOLOR = &HFF1D1714~&, PANELCOLOR = &HFF2B221D~&, RAISECOLOR = &HFF3B2F28~&, LINECOLOR = &HFF54443A~&
 Const INKCOLOR = &HFFF7ECDF~&, SOFTCOLOR = &HFFC5B3A3~&
 Const RED = &HFFE8533A~&, ORANGE = &HFFF08C2E~&, YELLOW = &HFFF3C13A~&, GREEN = &HFF6FBF73~&, BLUE = &HFF4C9BE0~&
+
+$If WIN Then
+$Else
+    Declare Library
+        Function getpid& ()
+        Function getpgid& (ByVal pid As Long)
+    End Declare
+$End If
 
 Type NoteT
     As Long trk, s, d, k ' melody, start and length in steps, MIDI note
@@ -43,6 +53,11 @@ ReDim Shared songText(0 To 15) As String, songName(0 To 15) As String
 Dim Shared As Long nSongs, cur, track, solo, startStep, lastLen, muted(0 To DRUMPART)
 Dim Shared As String saved, storeFolder, savePath
 Dim Shared histText(0 To 1, 0 To 299) As String, histCur(0 To 1, 0 To 299) As Long, histN(0 To 1) As Long
+
+' earlier versions of the project, and whether the last run crashed (history.bm)
+ReDim Shared verFile(0 To 63) As String, verLabel(0 To 63) As String
+Dim Shared As Long nVer, verSel, verListTop, verTop, crashed, ownMark, starting
+Dim Shared As String verShown, nextWhat
 
 ' sound
 ReDim Shared mix(0) As Single, pool(0 To 99999) As Single, made(0 To 255) As MadeT, pcm(0) As Integer
@@ -88,7 +103,7 @@ If cmd = "--script" Then scriptFile = Command$(2): Open scriptFile For Input As 
 
 scrW = 1320: scrH = 860
 If scriptFile = "" Then
-    scrW = _Max(900, _Min(1500, _DesktopWidth - 80)): scrH = _Max(640, _Min(960, _DesktopHeight - 130))
+    scrW = _Max(980, _Min(1500, _DesktopWidth - 80)): scrH = _Max(640, _Min(960, _DesktopHeight - 130))
 End If
 canvas = _NewImage(scrW, scrH, 32)
 Screen canvas
@@ -99,9 +114,10 @@ loadFonts
 openStore
 
 Do
+    If _Exit Then finishEdit: quit
     readInput
     If _Resize Then
-        w = _Max(900, _ResizeWidth): h = _Max(640, _ResizeHeight)
+        w = _Max(980, _ResizeWidth): h = _Max(640, _ResizeHeight)
         If w <> scrW Or h <> scrH Then
             old = canvas
             canvas = _NewImage(w, h, 32)
@@ -134,6 +150,7 @@ Do
         dirty = 0
         frame
         _Display
+        If starting Then started
     End If
     _Limit 60
 Loop
@@ -170,22 +187,37 @@ Function firstFont& (kind As Long, size As Long) ' 0 normal, 1 bold, 2 fixed wid
 End Function
 
 Sub openStore ' the songs as they were left, or the examples
-    Dim t As String, e As String, i As Long
+    Dim t As String, e As String, i As Long, failed As Long, other As Long, head As String
+    starting = -1
     If Len(scriptFile) Then storeFolder = Command$(3) Else storeFolder = _Dir$("data") + "chiptune-composer"
     If Len(storeFolder) Then
         If _DirExists(storeFolder) = 0 Then MkDir storeFolder
         storeFolder = storeFolder + "/"
+        listVersions
+        failed = checkMark&
+        If _FileExists(storeFolder + "song.txt") Then cur = Val(readAll$(storeFolder + "song.txt"))
         If _FileExists(storeFolder + "autosave.chip") Then t = readAll$(storeFolder + "autosave.chip")
         If Len(t) Then
-            e = addProject$(t)
-            If Len(e) Then i = writeAll&(storeFolder + "unreadable.chip", t) ' never lose work
+            If failed = 0 Then e = addProject$(t) Else e = "it crashes"
+            If Len(e) Then
+                i = writeAll&(storeFolder + "unreadable.chip", t) ' never lose work
+                other = -1
+                For i = nVer - 1 - failed To 0 Step -1 ' the newest version that can be used
+                    readVersion i, head, t
+                    If Len(addProject$(t)) = 0 Then cur = Val(itemOf$(head, 1)): Exit For
+                Next
+            End If
         End If
-        If _FileExists(storeFolder + "song.txt") Then cur = Val(readAll$(storeFolder + "song.txt"))
     End If
     If nSongs = 0 Then e = addProject$(between$(_Embedded$("examples"), "ChipExamples = `", "`"))
     If cur < 0 Or cur >= nSongs Then cur = 0
     saved = projectText$
+    t = ""
+    If nVer Then readVersion nVer - 1, head, t
+    If t <> saved Then keepVersion "As it was when opened"
     choose cur
+    If other Then store
+    If crashed Then openHistory
 End Sub
 
 '--- the project
@@ -207,18 +239,23 @@ Sub remember (which As Long) ' 0 undo, 1 redo
     histN(which) = histN(which) + 1
 End Sub
 
-' Every change to the song ends here: undo, autosave and sound.
+' Every change to the song ends here: undo, sound and autosave. The autosave is
+' last, so that it isn't replaced by a song that crashes the program.
 Sub commit
-    Dim t As String
+    Dim t As String, what As String, changed As Long
+    what = nextWhat: nextWhat = ""
+    If what = "" Then what = sTitle + ": " + changes$(songText(cur), formatSong$)
     songText(cur) = formatSong$: songName(cur) = sTitle
     t = projectText$
     If t <> saved Then
         remember 0
         histN(1) = 0
         saved = t
-        store
+        keepVersion what
+        changed = -1
     End If
     refresh
+    If changed Then store
 End Sub
 
 Sub refresh
@@ -237,6 +274,7 @@ Sub travel (from As Long) ' 0 undo, 1 redo
     at = histCur(from, k): saved = histText(from, k)
     nSongs = 0
     e = addProject$(saved)
+    If from Then keepVersion "Redo" Else keepVersion "Undo"
     at = _Min(at, nSongs - 1)
     If at <> cur Then
         choose at
@@ -262,6 +300,7 @@ Sub addSong (text As String)
     e = parseSong$(text)
     insertSong cur + 1, formatSong$, sTitle
     choose cur + 1
+    nextWhat = "Added " + sTitle
     commit
 End Sub
 
@@ -292,6 +331,7 @@ Sub openFile (path As String)
     End If
     n = nSongs - had
     choose had
+    nextWhat = "Opened " + replaced$(name1, "|", " ")
     commit
     If n = 1 Then toast "Added 1 song from " + name1 Else toast "Added " + num$(n) + " songs from " + name1
 End Sub
@@ -358,6 +398,7 @@ Sub frame
             Case "chord": chordDialog
             Case "text": textDialog
             Case "export": exportDialog
+            Case "history": historyDialog
         End Select
     End If
     showPopup
@@ -437,6 +478,7 @@ Sub drawHeader
     If button&("undo", w + 206, 10, 68, 36, "Undo", look, fBody) Then travel 0
     look = 0: If histN(1) = 0 Then look = 4
     If button&("redo", w + 280, 10, 68, 36, "Redo", look, fBody) Then travel 1
+    If button&("history", scrW - 334, 10, 74, 36, "History", 0, fBody) Then crashed = 0: openHistory
     If button&("open", scrW - 254, 10, 72, 36, "Open", 0, fBody) Then askOpen
     If button&("save", scrW - 176, 10, 68, 36, "Save", 0, fBody) Then askSave 0
     If button&("export", scrW - 102, 10, 86, 36, "Export", 1, fBold) Then openExport
@@ -478,8 +520,10 @@ Sub drawSide
         nSongs = nSongs - 1
         remember 0
         histN(1) = 0
-        choose _Max(0, cur - 1)
         saved = projectText$
+        cur = _Max(0, cur - 1)
+        keepVersion "Deleted " + t
+        choose cur
         store
         toast "Deleted " + Chr$(34) + t + Chr$(34) + ". Undo brings it back."
     End If
@@ -545,7 +589,12 @@ Sub drawSettings
     Next
     If sel = 5 Then items = items + "|" + num$(sSteps) + " steps, " + num$(sBeat) + " a beat"
     i = dropDown&("grid", x, y, 160, 34, items, sel, fBody)
-    If i >= 0 And i <= 4 And i <> sel Then regrid gridSteps&(i), gridBeat&(i): startStep = 0: commit
+    If i >= 0 And i <= 4 And i <> sel Then
+        If tune > 0 Then tuneStep = tuneStep * sBeat / gridBeat&(i) ' keeps its place
+        regrid gridSteps&(i), gridBeat&(i)
+        startStep = 0
+        commit
+    End If
     x = x + 170
     textAt x, 88, "Loudness %", fSmall, SOFTCOLOR
     t = short$(sGain * 100)
@@ -1295,3 +1344,4 @@ End Sub
 '$Include:'song.bm'
 '$Include:'sound.bm'
 '$Include:'export.bm'
+'$Include:'history.bm'

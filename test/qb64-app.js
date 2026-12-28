@@ -159,10 +159,60 @@ test('work is kept between runs', () => {
   script(['dump @b.chip', 'state @b.txt'], store);
   assert.strictEqual(after('a.chip').length, examples.length + 1);
   for (const f of ['.chip', '.txt']) assert.strictEqual(fs.readFileSync(dir + '/b' + f, 'utf8'), fs.readFileSync(dir + '/a' + f, 'utf8'));
-  fs.writeFileSync(path.join(store, 'autosave.chip'), 'title Broken\nnonsense\n'); // set aside, not lost
+  fs.writeFileSync(path.join(store, 'autosave.chip'), 'title Broken\nnonsense\n'); // set aside, and the newest version opens
   script(['dump @c.chip'], store);
-  assert.strictEqual(write(after('c.chip')), write(examples));
+  assert.strictEqual(write(after('c.chip')), write(after('a.chip')));
   assert.match(fs.readFileSync(path.join(store, 'unreadable.chip'), 'utf8'), /nonsense/);
+});
+const pickGrid = n => [...click(690, 115), ...click(690, 137 + n * 28 + 12), 'wait .05']; // 0: 4/4 eighths, 1: sixteenths...
+const finer = () => { // the first example in sixteenths
+  const list = split(ChipExamples), s = list[0], spread = p => p.replace(/./g, '$&-');
+  s.steps = 16; s.beat = 4;
+  for (const part of [s.bass, s.arp, s.drums]) part.pat = spread(part.pat);
+  for (const t of s.notes) for (const n of t.notes) { n.s *= 2; n.d *= 2; }
+  return list;
+};
+test('another grid keeps notes and patterns', () => {
+  script([...pickGrid(1), 'dump @g1.chip', ...pickGrid(0), 'dump @g2.chip', ...pickGrid(2), 'dump @g3.chip', ...pickGrid(4), 'dump @g4.chip', ...pickGrid(3)]);
+  assert.strictEqual(write(after('g1.chip')), write(finer()));
+  assert.strictEqual(write(after('g2.chip')), write(examples));
+  assert.strictEqual(after('g3.chip')[0].drums.pat, 'K-H-K-');
+  assert.strictEqual(after('g4.chip')[0].drums.pat.length, 12);
+});
+test('another grid while playing', () => {
+  script(['key 32', 'wait .3', ...pickGrid(1), ...Array(12).fill('wait .05'), 'state @gp.txt', 'dump @gp.chip']);
+  assert.match(fs.readFileSync(path.join(dir, 'gp.txt'), 'utf8'), /playing-1/);
+  assert.strictEqual(write(after('gp.chip')), write(finer()));
+});
+test('coming back after a crash', () => {
+  const store = path.join(dir, 'crash'), file = path.join(dir, 'crash.txt');
+  const state = n => fs.readFileSync(path.join(dir, n), 'utf8');
+  const crash = lines => { // killed while it waits
+    fs.writeFileSync(file, [...lines.map(l => l.replace('@', dir + '/')), 'wait 60'].join('\n') + '\n');
+    assert.strictEqual(spawnSync(app, ['--script', file, store], { timeout: 5000, killSignal: 'SIGKILL' }).signal, 'SIGKILL');
+  };
+  const back = click(1070, 696), row = n => click(300, 192 + n * 28 + 13);
+  crash([...pickGrid(1), ...click(x1, y1), 'dump @k0.chip']);
+  // the window opens by itself; going back past both changes, then undoing that
+  script(['state @k1.txt', 'dump @k1.chip', 'shot @k1.png', ...row(2), ...back, 'dump @k2.chip', 'state @k2.txt', 'mod 122', 'dump @k3.chip'], store);
+  assert.match(state('k1.txt'), /modal history/);
+  assert.strictEqual(write(after('k1.chip')), write(after('k0.chip')));
+  assert.strictEqual(write(after('k2.chip')), write(examples));
+  assert.doesNotMatch(state('k2.txt'), /modal history/);
+  assert.strictEqual(write(after('k3.chip')), write(after('k0.chip')));
+  script(['state @k4.txt'], store); // that one closed properly
+  assert.doesNotMatch(state('k4.txt'), /modal history/);
+  const heads = fs.readdirSync(path.join(store, 'versions')).sort().map(f => fs.readFileSync(path.join(store, 'versions', f), 'utf8').split('\n')[0].split('|')[2]);
+  assert.strictEqual(heads[0], 'As it was when opened');
+  assert.match(heads[1], /^Meadow: grid, bass, arpeggio, drums, melody$/);
+  assert.strictEqual(heads[2], 'Meadow: melody');
+  // songs that crash the program as it starts: the version before them opens
+  const n = after('k3.chip');
+  fs.writeFileSync(path.join(store, 'running.txt'), '0 1');
+  script(['dump @k5.chip', 'state @k5.txt'], store);
+  assert.strictEqual(write(after('k5.chip')), write(examples)); // "Went back to", before "Undo"
+  assert.match(state('k5.txt'), /modal history/);
+  assert.strictEqual(write(split(fs.readFileSync(path.join(store, 'unreadable.chip'), 'utf8'))), write(n));
 });
 test('text editing, melodies and undo of a deleted song', () => {
   script([

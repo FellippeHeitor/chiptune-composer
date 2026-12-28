@@ -29,7 +29,12 @@ cd ~/git/QB64pe
 
 It reads and writes the same `songs.chip` files and exports the same code. It
 has no OGG or MP3 export, and exporting several songs fills a folder instead of a
-ZIP. For build scripts, this writes every song in every format, with no window:
+ZIP.
+
+Every change is kept on disk, up to the last 500: **History** lists them and goes
+back to any of them. After a crash the list opens by itself.
+
+For build scripts, this writes every song in every format, with no window:
 
 ```
 chiptune-composer --export songs.chip folder [22050 or 44100]
@@ -112,7 +117,7 @@ notes 1 .26 E5:2 R:2 ...  instrument, volume, note:steps; one line per melody
 | `js/encoders.js` | WAV, FLAC, MIDI and ZIP writers, and the MP3/OGG wrapper |
 | `js/player.js`, `js/app.js` | playback and the editor |
 | `qb64/chiptune-composer.bas` | the native version: the editor. It embeds `engine.js`, `qb-runtime.js` and `examples.js` when compiled |
-| `qb64/song.bm`, `sound.bm`, `export.bm`, `ui.bm` | its song format, synthesizer and audio files, code exports, and widgets |
+| `qb64/song.bm`, `sound.bm`, `export.bm`, `ui.bm`, `history.bm` | its song format, synthesizer and audio files, code exports, widgets, and earlier versions and crash recovery |
 
 Tests:
 
