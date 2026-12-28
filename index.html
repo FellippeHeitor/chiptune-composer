@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chiptune Composer</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Chiptune Composer</h1>
+  <div class="group">
+    <button id="play" class="big" title="Space">Play</button>
+    <span id="time" aria-live="off">0:00</span>
+  </div>
+  <div class="group">
+    <button id="undo" title="Ctrl+Z">Undo</button>
+    <button id="redo" title="Ctrl+Shift+Z">Redo</button>
+  </div>
+  <div class="group end">
+    <button id="open">Open</button>
+    <button id="save">Save</button>
+    <button id="export" class="big accent">Export</button>
+  </div>
+</header>
+<div class="stripes" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+
+<main>
+  <nav aria-label="Songs">
+    <div id="songs"></div>
+    <div class="group">
+      <button id="new">New</button>
+      <button id="copy">Duplicate</button>
+      <button id="remove">Delete</button>
+    </div>
+  </nav>
+
+  <section id="editor">
+    <div id="settings">
+      <label class="wide">Title <input id="title" maxlength="80"></label>
+      <label class="wide">File name <input id="file" maxlength="60" placeholder="from the title"></label>
+      <label>Tempo <input id="bpm" type="number" min="20" max="400" step="any"></label>
+      <label>Bars <input id="bars" type="number" min="1" max="128"></label>
+      <label>Grid <select id="grid"></select></label>
+      <label>Loudness % <input id="gain" type="number" min="1" max="100"></label>
+      <label class="check"><input id="loop" type="checkbox"> Loops</label>
+      <button id="astext">Edit as text</button>
+    </div>
+
+    <div id="tracks"></div>
+
+    <div id="tools">
+      <div class="group" role="group" aria-label="Tool">
+        <button id="draw" aria-pressed="true">Draw</button>
+        <button id="pan" aria-pressed="false">Scroll</button>
+      </div>
+      <div class="group">
+        <button id="up" title="Move the selected melody up a semitone (Shift: an octave)">Pitch +</button>
+        <button id="down" title="Move the selected melody down a semitone (Shift: an octave)">Pitch −</button>
+      </div>
+      <div class="group">
+        <button id="zoomout" aria-label="Zoom out">−</button><span>Zoom</span><button id="zoomin" aria-label="Zoom in">+</button>
+      </div>
+      <p id="hint"></p>
+    </div>
+
+    <div id="timeline">
+      <div class="side">Start</div><div class="lane" id="rulerlane"><canvas id="ruler"></canvas></div>
+      <div class="side">Chords</div><div class="lane"><div id="chords"></div></div>
+      <div id="rollwrap">
+        <div id="roll" tabindex="0" aria-label="Piano roll"><div id="space"><canvas id="rollcanvas"></canvas></div></div>
+      </div>
+      <div class="side" id="patside"><canvas id="patnames"></canvas></div>
+      <div class="lane" id="patlane"><canvas id="pat"></canvas></div>
+    </div>
+  </section>
+</main>
+
+<dialog id="chorddlg" aria-label="Choose a chord">
+  <form method="dialog">
+    <h2 id="chordtitle">Chord</h2>
+    <div id="roots" class="picks"></div>
+    <div id="types" class="picks"></div>
+    <div class="group"><button id="nochord" type="button">No chord</button><button class="accent">Done</button></div>
+  </form>
+</dialog>
+
+<dialog id="textdlg" aria-label="Edit as text">
+  <h2>Song as text</h2>
+  <p>This is what gets saved and what the exported code contains. Patterns repeat, <code>R</code> is a rest and the number after <code>:</code> is a length in steps.</p>
+  <textarea id="text" spellcheck="false" rows="16"></textarea>
+  <p id="texterror" class="error" role="alert"></p>
+  <div class="group"><button id="textcancel">Cancel</button><button id="textok" class="accent">Apply</button></div>
+</dialog>
+
+<dialog id="exportdlg" aria-label="Export">
+  <h2>Export</h2>
+  <div class="cols">
+    <fieldset id="which"><legend>Songs</legend></fieldset>
+    <div>
+      <label>As <select id="kind">
+        <option value="audio">Audio files</option>
+        <option value="qb64">QB64-PE / QBJS code that makes the files</option>
+        <option value="leapline">Leap Line Case blocks</option>
+        <option value="js">JavaScript module that makes the sound</option>
+      </select></label>
+      <div data-kind="audio" class="opts">
+        <label>Format <select id="format"></select></label>
+        <label>Sample rate <select id="rate"><option value="22050">22,050 Hz (as the generated code)</option><option value="44100">44,100 Hz</option></select></label>
+        <label id="qualitylabel">Quality <select id="quality"><option value="low">Low</option><option value="medium" selected>Medium</option><option value="high">High</option></select></label>
+      </div>
+      <div data-kind="qb64" class="opts">
+        <label>Folder for the WAVs <input id="folder" value="sfx"></label>
+        <label>Web address of that folder's parent, for QBJS (optional) <input id="web" placeholder="https://cdn.jsdelivr.net/gh/you/game@main/"></label>
+      </div>
+      <p id="about"></p>
+    </div>
+  </div>
+  <pre id="code" tabindex="0"></pre>
+  <p id="exporterror" class="error" role="alert"></p>
+  <div class="group">
+    <button id="exportclose">Close</button>
+    <button id="copycode">Copy</button>
+    <button id="download" class="accent">Download</button>
+  </div>
+</dialog>
+
+<input type="file" id="picker" accept=".chip,.txt,text/plain" hidden>
+<div id="toast" role="status"></div>
+
+<script src="js/engine.js"></script>
+<script src="js/examples.js"></script>
+<script src="js/qb-runtime.js"></script>
+<script src="js/codegen.js"></script>
+<script src="js/encoders.js"></script>
+<script src="js/player.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
