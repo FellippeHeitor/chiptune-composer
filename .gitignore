@@ -1,3 +1,7 @@
 dist/
 node_modules/
 .DS_Store
+qb64/chiptune-composer
+qb64/chiptune-composer.exe
+qb64/chiptune-composer.app/
+qb64/*_start.command

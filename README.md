@@ -17,6 +17,24 @@ song to a `songs.chip` text file you can commit with your game.
 `node tools/bundle.js` packs everything into one file,
 `dist/chiptune-composer.html`.
 
+### As a native program
+
+`qb64/` is the same composer written in QB64-PE (4.8 or later). Open
+`qb64/chiptune-composer.bas` in the IDE and run it, or:
+
+```
+cd ~/git/QB64pe
+./qb64pe -x -f:OptimizeCppProgram=true ~/git/chiptune-composer/qb64/chiptune-composer.bas -o ~/chiptune-composer
+```
+
+It reads and writes the same `songs.chip` files and exports the same code. It
+has no OGG or MP3 export, and exporting several songs fills a folder instead of a
+ZIP. For build scripts, this writes every song in every format, with no window:
+
+```
+chiptune-composer --export songs.chip folder [22050 or 44100]
+```
+
 ## Composing
 
 - **Chords:** one per bar. The bass and arpeggio follow them, and the piano
@@ -89,20 +107,25 @@ notes 1 .26 E5:2 R:2 ...  instrument, volume, note:steps; one line per melody
 | File | What it does |
 |---|---|
 | `js/engine.js` | synthesizer and song format; also shipped in the JavaScript export |
-| `js/qb-runtime.js` | the same synthesizer in BASIC; **change both together** |
+| `js/qb-runtime.js` | the same synthesizer in BASIC; **change both together**, and `qb64/sound.bm` |
 | `js/codegen.js` | the code exports |
 | `js/encoders.js` | WAV, FLAC, MIDI and ZIP writers, and the MP3/OGG wrapper |
 | `js/player.js`, `js/app.js` | playback and the editor |
+| `qb64/chiptune-composer.bas` | the native version: the editor. It embeds `engine.js`, `qb-runtime.js` and `examples.js` when compiled |
+| `qb64/song.bm`, `sound.bm`, `export.bm`, `ui.bm` | its song format, synthesizer and audio files, code exports, and widgets |
 
 Tests:
 
 ```
 node test/run.js
 QB64PE=~/git/QB64pe QBJS=~/git/qbjs node test/qb64.js
+QB64PE=~/git/QB64pe node test/qb64-app.js
 ```
 
 The second compiles the exported BASIC with the real compilers and checks that
 QB64-PE's WAVs match the composer's. QBJS's compiler needs node 23 or later.
+The third compiles the native version, compares its exports with the browser's,
+and plays a script of clicks and keys through its editor.
 
 ## Third-party
 

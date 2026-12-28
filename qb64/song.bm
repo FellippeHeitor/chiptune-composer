@@ -1,0 +1,494 @@
+' The song text format, as in js/engine.js, and the list of notes to play.
+' One song at a time is worked on, in the shared variables s..., p..., t... and nt().
+
+'--- small helpers
+
+Function num$ (n As Long)
+    num$ = LTrim$(Str$(n))
+End Function
+
+' At most three decimals and no leading zero: .17, 132, 97.5
+Function short$ (v As Double)
+    Dim r As _Integer64, f As String, o As String
+    r = Int(v * 1000 + .5)
+    f = Right$("00" + LTrim$(Str$(r Mod 1000)), 3)
+    Do While Right$(f, 1) = "0": f = Left$(f, Len(f) - 1): Loop
+    o = LTrim$(Str$(r \ 1000))
+    If Len(f) Then
+        If o = "0" Then o = ""
+        o = o + "." + f
+    End If
+    short$ = o
+End Function
+
+Function isNum& (s As String)
+    Dim i As Long, digits As Long, dots As Long
+    For i = 1 To Len(s)
+        Select Case Asc(s, i)
+            Case 48 To 57: digits = digits + 1
+            Case 46: dots = dots + 1
+            Case 43, 45: If i > 1 Then Exit Function
+            Case Else: Exit Function
+        End Select
+    Next
+    isNum& = digits > 0 And dots <= 1
+End Function
+
+Function onlyHas& (s As String, letters As String)
+    Dim i As Long
+    For i = 1 To Len(s)
+        If InStr(letters, Mid$(s, i, 1)) = 0 Then Exit Function
+    Next
+    onlyHas& = -1
+End Function
+
+Function repeated$ (s As String, n As Long)
+    Dim i As Long, o As String
+    For i = 1 To n: o = o + s: Next
+    repeated$ = o
+End Function
+
+Function replaced$ (s As String, a As String, b As String)
+    Dim p As Long, q As Long, o As String
+    q = 1
+    Do
+        p = InStr(q, s, a)
+        If p = 0 Then Exit Do
+        o = o + Mid$(s, q, p - q) + b
+        q = p + Len(a)
+    Loop
+    replaced$ = o + Mid$(s, q)
+End Function
+
+' The next word at position p, moving p past it. "" at the end.
+Function nextWord$ (s As String, p As Long)
+    Dim a As Long
+    Do While p <= Len(s)
+        If Asc(s, p) > 32 Then Exit Do
+        p = p + 1
+    Loop
+    a = p
+    Do While p <= Len(s)
+        If Asc(s, p) <= 32 Then Exit Do
+        p = p + 1
+    Loop
+    nextWord$ = Mid$(s, a, p - a)
+End Function
+
+'--- notes and chords
+
+' Semitone of a note or chord name above C: "C" 0, "F#" 6, "Bb" 10.
+Function semitone& (s As String)
+    Dim k As Long
+    k = InStr("C D EF G A B", Left$(s, 1)) - 1
+    If Mid$(s, 2, 1) = "#" Then k = k + 1
+    If Mid$(s, 2, 1) = "b" Then k = k - 1
+    semitone& = (k + 12) Mod 12
+End Function
+
+Function pitchName$ (k As Long)
+    pitchName$ = RTrim$(Mid$("C C#D D#E F F#G G#A A#B ", (k Mod 12) * 2 + 1, 2))
+End Function
+
+Function noteName$ (k As Long)
+    noteName$ = pitchName$(k) + num$(k \ 12 - 1)
+End Function
+
+Function chordType$ (chord As String) ' what follows the root
+    If InStr("#b", Mid$(chord, 2, 1)) > 0 And Len(chord) > 1 Then chordType$ = Mid$(chord, 3) Else chordType$ = Mid$(chord, 2)
+End Function
+
+Function chordRoot$ (chord As String)
+    chordRoot$ = Left$(chord, Len(chord) - Len(chordType$(chord)))
+End Function
+
+' Tone in semitones above the root: 0 root, 1 third, 2 fifth, 3 top. -1 if the type is unknown.
+Function chordTone& (chord As String, tone As Long)
+    Dim a As String
+    Select Case chordType$(chord)
+        Case "": a = "00040712"
+        Case "m": a = "00030712"
+        Case "7": a = "00040710"
+        Case "m7": a = "00030710"
+        Case "maj7": a = "00040711"
+        Case "dim": a = "00030612"
+        Case "aug": a = "00040812"
+        Case "sus2": a = "00020712"
+        Case "sus4": a = "00050712"
+        Case Else: chordTone& = -1: Exit Function
+    End Select
+    chordTone& = Val(Mid$(a, tone * 2 + 1, 2))
+End Function
+
+Function chordOk& (chord As String)
+    If chord = "x" Then chordOk& = -1: Exit Function
+    If Len(chord) = 0 Then Exit Function
+    If InStr("ABCDEFG", Left$(chord, 1)) = 0 Then Exit Function
+    chordOk& = chordTone&(chord, 0) = 0
+End Function
+
+Function instName$ (inst As Long)
+    Select Case inst
+        Case 1: instName$ = "Soft lead"
+        Case 2: instName$ = "Round bass"
+        Case 3: instName$ = "Pluck"
+        Case 4: instName$ = "Bell"
+        Case 5: instName$ = "Marimba"
+        Case 8: instName$ = "Square"
+        Case 10: instName$ = "Pad"
+    End Select
+End Function
+
+' The instruments that play notes, in the order they are offered.
+Function pitched& (i As Long)
+    pitched& = Val(Mid$("01080304051002", i * 2 + 1, 2))
+End Function
+
+'--- song text -> song. The answer is what is wrong with it, "" if nothing.
+
+Function numIn$ (w As String, lo As Double, hi As Double, whole As Long, what As String, v As Double)
+    Dim ok As Long
+    If isNum&(w) Then
+        v = Val(w)
+        ok = v >= lo And v <= hi
+    End If
+    If ok = 0 Then
+        numIn$ = what + " must be " + short$(lo) + " to " + short$(hi) + ", not " + Chr$(34) + w + Chr$(34)
+    ElseIf whole And v <> Int(v) Then
+        numIn$ = what + " must be a whole number, not " + Chr$(34) + w + Chr$(34)
+    End If
+End Function
+
+Function instIn$ (w As String, inst As Long)
+    If isNum&(w) Then inst = Val(w) Else inst = 0
+    If instName$(inst) = "" Then instIn$ = "Unknown instrument " + Chr$(34) + w + Chr$(34)
+End Function
+
+Function parseSong$ (text As String)
+    Dim t As String, ln As String, w As String, e As String, keyword As String, q As String
+    Dim a As Long, b As Long, p As Long, i As Long, n As Long, at As Long, given As Long, d As Double
+    Dim colon As Long, part As Long, songEnd As Long, o As Long
+    q = Chr$(34)
+    sTitle = "Untitled": sFile = "": sBpm = 120: sSteps = 8: sBeat = 2: sBars = 8: sLoops = -1: sGain = .17
+    sChord(0) = "C": given = 1
+    pInst(0) = 2: pVol(0) = .3: pInst(1) = 3: pVol(1) = .11: pInst(2) = 0: pVol(2) = 1
+    pPat(0) = "": pPat(1) = "": pPat(2) = ""
+    nTracks = 0: nCount = 0
+
+    t = replaced$(replaced$(text, Chr$(13), Chr$(10)), "|", Chr$(10)) + Chr$(10)
+    a = 1
+    Do While a <= Len(t)
+        b = InStr(a, t, Chr$(10))
+        ln = _Trim$(Mid$(t, a, b - a))
+        a = b + 1
+        If Len(ln) = 0 Or Left$(ln, 1) = "'" Then _Continue
+        p = 1
+        keyword = nextWord$(ln, p)
+        Select Case keyword
+            Case "title"
+                sTitle = ""
+                Do
+                    w = nextWord$(ln, p)
+                    If w = "" Then Exit Do
+                    If Len(sTitle) Then sTitle = sTitle + " "
+                    sTitle = sTitle + w
+                Loop
+                If sTitle = "" Then sTitle = "Untitled"
+            Case "file"
+                sFile = ""
+                Do
+                    w = nextWord$(ln, p)
+                    If w = "" Then Exit Do
+                    If Len(sFile) Then sFile = sFile + "_"
+                    sFile = sFile + w
+                Loop
+            Case "bpm"
+                e = numIn$(nextWord$(ln, p), 20, 400, 0, "bpm", sBpm)
+            Case "grid"
+                e = numIn$(nextWord$(ln, p), 1, 32, -1, "Steps per bar", d): sSteps = d
+                If e = "" Then e = numIn$(nextWord$(ln, p), 1, 8, -1, "Steps per beat", d): sBeat = d
+            Case "bars"
+                e = numIn$(nextWord$(ln, p), 1, 128, -1, "bars", d): sBars = d
+            Case "loop"
+                sLoops = nextWord$(ln, p) <> "0"
+            Case "gain"
+                e = numIn$(nextWord$(ln, p), .01, 1, 0, "gain", sGain)
+            Case "chords"
+                n = 0
+                Do
+                    w = nextWord$(ln, p)
+                    If w = "" Then Exit Do
+                    If chordOk&(w) = 0 Then e = "Unknown chord " + q + w + q: Exit Do
+                    If n <= 127 Then sChord(n) = w: n = n + 1
+                Loop
+                If n Then given = n
+            Case "bass", "arp"
+                part = 0: If keyword = "arp" Then part = 1
+                e = instIn$(nextWord$(ln, p), pInst(part))
+                If e = "" Then e = numIn$(nextWord$(ln, p), 0, 2, 0, "volume", pVol(part))
+                pPat(part) = nextWord$(ln, p)
+            Case "drums"
+                e = numIn$(nextWord$(ln, p), 0, 4, 0, "volume", pVol(2))
+                pPat(2) = nextWord$(ln, p)
+            Case "notes"
+                If nTracks > MAXTRACK Then
+                    e = "At most" + Str$(MAXTRACK + 1) + " melodies fit in a song"
+                Else
+                    e = instIn$(nextWord$(ln, p), tInst(nTracks))
+                    If e = "" Then e = numIn$(nextWord$(ln, p), 0, 2, 0, "volume", tVol(nTracks))
+                    at = 0
+                    Do While e = ""
+                        w = nextWord$(ln, p)
+                        If w = "" Then Exit Do
+                        colon = InStr(w, ":")
+                        n = 0
+                        If colon > 1 And colon < Len(w) And Len(w) - colon < 7 And onlyHas&(Mid$(w, colon + 1), "0123456789") Then n = Val(Mid$(w, colon + 1))
+                        If Left$(w, colon) <> "R:" Then
+                            If colon < 3 Or colon > 4 Then n = 0
+                            If InStr("ABCDEFG", Left$(w, 1)) = 0 Then n = 0
+                            If colon = 4 Then If InStr("#b", Mid$(w, 2, 1)) = 0 Then n = 0
+                            If n Then If InStr("0123456789", Mid$(w, colon - 1, 1)) = 0 Then n = 0
+                        End If
+                        If n = 0 Then e = "Can't read the note " + q + w + q: Exit Do
+                        If Left$(w, 1) <> "R" Then
+                            addNote nTracks, at, n, semitone&(w) + 12 * (Val(Mid$(w, colon - 1, 1)) + 1)
+                        End If
+                        at = at + n
+                    Loop
+                    nTracks = nTracks + 1
+                End If
+            Case Else
+                e = "Unknown line " + q + keyword + q
+        End Select
+        If Len(e) Then parseSong$ = e: Exit Function
+    Loop
+
+    If onlyHas&(pPat(0), "RTFO.-") = 0 Then e = "bass": part = 0
+    If onlyHas&(pPat(1), "0123.-") = 0 Then e = "arpeggio": part = 1
+    If onlyHas&(pPat(2), "KHSBXZA-") = 0 Then e = "drum": part = 2
+    If Len(e) Then parseSong$ = "The " + e + " pattern " + q + pPat(part) + q + " has a letter it can't use": Exit Function
+    For part = 0 To 2 ' whole bars
+        n = sSteps * _Max(1, -Int(-Len(pPat(part)) / sSteps))
+        pPat(part) = pPat(part) + String$(n - Len(pPat(part)), "-")
+    Next
+    For i = given To sBars - 1: sChord(i) = sChord(i Mod given): Next ' a short list repeats
+    trimNotes
+End Function
+
+'--- the notes of the melodies: nt(0 to nCount - 1), sorted by melody and start
+
+Sub addNote (trk As Long, s As Long, d As Long, k As Long) ' at the end of the list
+    If nCount > UBound(nt) Then ReDim _Preserve nt(0 To nCount * 2) As NoteT
+    nt(nCount).trk = trk: nt(nCount).s = s: nt(nCount).d = d: nt(nCount).k = k
+    nCount = nCount + 1
+End Sub
+
+Sub removeNote (n As Long)
+    Dim i As Long
+    For i = n To nCount - 2: nt(i) = nt(i + 1): Next
+    nCount = nCount - 1
+End Sub
+
+' Puts a note in a melody, which plays one at a time: it cuts what it overlaps.
+Sub placeNote (trk As Long, s As Long, d As Long, k As Long)
+    Dim i As Long, o As Long
+    For i = 0 To nCount - 1
+        If nt(i).trk = trk And nt(i).s >= s And nt(i).s < s + d Then _Continue
+        nt(o) = nt(i)
+        If nt(o).trk = trk And nt(o).s < s Then nt(o).d = _Min(nt(o).d, s - nt(o).s)
+        o = o + 1
+    Next
+    nCount = o
+    addNote trk, s, d, k
+    i = nCount - 1
+    Do While i > 0
+        If nt(i - 1).trk < trk Or (nt(i - 1).trk = trk And nt(i - 1).s < s) Then Exit Do
+        Swap nt(i), nt(i - 1)
+        i = i - 1
+    Loop
+End Sub
+
+Function noteAt& (trk As Long, s As Long, k As Long) ' -1 if there is none
+    Dim i As Long
+    noteAt& = -1
+    For i = 0 To nCount - 1
+        If nt(i).trk = trk And nt(i).k = k And s >= nt(i).s And s < nt(i).s + nt(i).d Then noteAt& = i: Exit Function
+    Next
+End Function
+
+Sub trimNotes ' drops what is past the end of the song
+    Dim i As Long, o As Long, songEnd As Long
+    songEnd = sBars * sSteps
+    For i = 0 To nCount - 1
+        If nt(i).s < songEnd Then
+            nt(o) = nt(i)
+            nt(o).d = _Min(nt(o).d, songEnd - nt(o).s)
+            o = o + 1
+        End If
+    Next
+    nCount = o
+End Sub
+
+' Another grid: notes keep their place in the bar, what doesn't fit is dropped.
+Sub regrid (newSteps As Long, newBeat As Long)
+    Dim part As Long, i As Long, old As Long, n As Long, at As Long, f As Double, d As Double, o As String
+    old = sSteps: f = newBeat / sBeat
+    For part = 0 To 2
+        o = String$(Len(pPat(part)) \ old * newSteps, "-")
+        For i = 0 To Len(pPat(part)) - 1
+            d = (i Mod old) * f
+            If d = Int(d) And d < newSteps Then
+                at = (i \ old) * newSteps + d
+                If Mid$(pPat(part), i + 1, 1) <> "-" Then Mid$(o, at + 1, 1) = Mid$(pPat(part), i + 1, 1)
+            End If
+        Next
+        pPat(part) = o
+    Next
+    sSteps = newSteps: sBeat = newBeat
+    n = nCount
+    Dim was(0 To n) As NoteT
+    For i = 0 To n - 1: was(i) = nt(i): Next
+    nCount = 0
+    For i = 0 To n - 1
+        at = Int((was(i).s Mod old) * f + .5)
+        If at < newSteps Then placeNote was(i).trk, (was(i).s \ old) * newSteps + at, _Max(1, Int(was(i).d * f + .5)), was(i).k
+    Next
+    trimNotes
+End Sub
+
+'--- song -> text
+
+Function noteTokens$ (trk As Long)
+    Dim i As Long, at As Long, o As String
+    For i = 0 To nCount - 1
+        If nt(i).trk = trk Then
+            If nt(i).s > at Then o = o + " R:" + num$(nt(i).s - at)
+            o = o + " " + noteName$(nt(i).k) + ":" + num$(nt(i).d)
+            at = nt(i).s + nt(i).d
+        End If
+    Next
+    noteTokens$ = Mid$(o, 2)
+End Function
+
+Function patOrNone$ (part As Long)
+    If onlyHas&(pPat(part), "-") = 0 Then patOrNone$ = " " + pPat(part)
+End Function
+
+Function formatSong$
+    Dim o As String, i As Long, nl As String, w As String
+    nl = Chr$(10)
+    o = "title " + sTitle + nl
+    If Len(sFile) Then o = o + "file " + sFile + nl
+    o = o + "bpm " + short$(sBpm) + nl + "grid " + num$(sSteps) + " " + num$(sBeat) + nl + "bars " + num$(sBars) + nl
+    If sLoops Then o = o + "loop 1" + nl Else o = o + "loop 0" + nl
+    o = o + "gain " + short$(sGain) + nl + "chords"
+    For i = 0 To sBars - 1: o = o + " " + sChord(i): Next
+    o = o + nl + "bass " + num$(pInst(0)) + " " + short$(pVol(0)) + patOrNone$(0) + nl
+    o = o + "arp " + num$(pInst(1)) + " " + short$(pVol(1)) + patOrNone$(1) + nl
+    o = o + "drums " + short$(pVol(2)) + patOrNone$(2) + nl
+    For i = 0 To nTracks - 1
+        w = noteTokens$(i)
+        If Len(w) Then w = " " + w
+        o = o + "notes " + num$(tInst(i)) + " " + short$(tVol(i)) + w + nl
+    Next
+    formatSong$ = o
+End Function
+
+'--- song -> list of notes to play: ev(0 to evCount - 1)
+
+Sub addEvent (s As Long, d As Long, k As Long, vol As Double, inst As Long, part As Long)
+    If evCount > UBound(ev) Then ReDim _Preserve ev(0 To evCount * 2) As EventT
+    ev(evCount).s = s: ev(evCount).d = d: ev(evCount).k = k
+    ev(evCount).vol = vol: ev(evCount).inst = inst: ev(evCount).part = part
+    evCount = evCount + 1
+End Sub
+
+' The letter of a pattern at a step of the song; patterns repeat.
+Function cell$ (part As Long, at As Long)
+    cell$ = Mid$(pPat(part), at Mod Len(pPat(part)) + 1, 1)
+End Function
+
+Function held& (part As Long, at As Long) ' steps until the next one in this bar that isn't "-"
+    Dim d As Long
+    d = 1
+    Do While (at + d) Mod sSteps
+        If cell$(part, at + d) <> "-" Then Exit Do
+        d = d + 1
+    Loop
+    held& = d
+End Function
+
+Sub buildEvents
+    Dim at As Long, i As Long, k As Long, root As Long, chord As String, c As String
+    evCount = 0
+    For at = 0 To sBars * sSteps - 1
+        chord = sChord(at \ sSteps)
+        If chord <> "x" Then
+            root = semitone&(chord)
+            i = InStr("RTFO", cell$(0, at))
+            If i Then
+                If i = 4 Then k = 12 Else k = chordTone&(chord, i - 1)
+                addEvent at, held&(0, at), 36 + root + k, pVol(0), pInst(0), BASSPART
+            End If
+            i = InStr("0123", cell$(1, at))
+            If i Then addEvent at, held&(1, at), 60 + root + chordTone&(chord, i - 1), pVol(1), pInst(1), ARPPART
+        End If
+        c = cell$(2, at)
+        If InStr("KBZA", c) Then addEvent at, 1, 0, .32 * pVol(2), 6, DRUMPART
+        If InStr("HBXA", c) Then addEvent at, 1, 0, .05 * pVol(2), 7, DRUMPART
+        If InStr("SXZA", c) Then addEvent at, 1, 0, .16 * pVol(2), 9, DRUMPART
+    Next
+    For i = 0 To nCount - 1
+        addEvent nt(i).s, nt(i).d, nt(i).k, tVol(nt(i).trk), tInst(nt(i).trk), nt(i).trk
+    Next
+End Sub
+
+'--- the project: a list of songs as text
+
+Function projectText$
+    Dim i As Long, o As String
+    For i = 0 To nSongs - 1
+        If i Then o = o + Chr$(10)
+        o = o + songText(i)
+    Next
+    projectText$ = o
+End Function
+
+' Adds the songs in a text to the end of the list. The answer is what is wrong,
+' and then nothing is added. It leaves another song in the shared variables.
+Function addProject$ (text As String)
+    Dim t As String, a As Long, b As Long, one As String, e As String, before As Long
+    before = nSongs
+    t = Chr$(10) + replaced$(replaced$(text, Chr$(13) + Chr$(10), Chr$(10)), Chr$(13), Chr$(10))
+    a = 1
+    Do While a <= Len(t)
+        b = InStr(a + 1, t, Chr$(10) + "title ")
+        If b = 0 Then b = Len(t) + 1
+        one = Mid$(t, a, b - a)
+        a = b
+        If Len(_Trim$(replaced$(one, Chr$(10), " "))) = 0 Then _Continue
+        e = parseSong$(one)
+        If Len(e) Then nSongs = before: addProject$ = e: Exit Function
+        insertSong nSongs, formatSong$, sTitle
+    Loop
+    If nSongs = before Then addProject$ = "There is no song in it"
+End Function
+
+Sub insertSong (at As Long, text As String, title As String)
+    Dim i As Long
+    If nSongs > UBound(songText) Then
+        ReDim _Preserve songText(0 To nSongs * 2) As String
+        ReDim _Preserve songName(0 To nSongs * 2) As String
+    End If
+    For i = nSongs To at + 1 Step -1
+        songText(i) = songText(i - 1): songName(i) = songName(i - 1)
+    Next
+    songText(at) = text: songName(at) = title
+    nSongs = nSongs + 1
+End Sub
+
+' Reads song i into the shared variables. Songs in the list are always valid.
+Sub loadSong (i As Long)
+    Dim e As String
+    e = parseSong$(songText(i))
+End Sub

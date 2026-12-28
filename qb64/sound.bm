@@ -1,0 +1,428 @@
+' The synthesizer (the same sounds as js/engine.js; change them together) and
+' the audio and MIDI files.
+
+$Checking:Off
+' Writes one note at full volume into pool() at ofs and returns its length.
+' Plucked sounds ring on regardless of dur.
+Function makeNote& (ofs As Long, k As Long, dur As Long, inst As Long, rate As Long)
+    Dim i As Long, n As Long, rel As Long, attack As Long, ring As Double
+    Dim t As Double, v As Double, e As Double, ph As Double, hz As Double, hzStep As Double
+    Dim h5 As Double, h7 As Double, nz As Double, prev As Double
+    Const TAU = 6.283185307#
+    hz = 440 * 2 ^ ((k - 69) / 12): hzStep = TAU * hz / rate
+    rel = Int(.08# * rate)
+    Select Case inst
+        Case 1: attack = 300
+        Case 2: attack = 200
+        Case 3: ring = .5#: attack = 80
+        Case 4: ring = 1.6#: attack = 120
+        Case 5: ring = .6#: attack = 60
+        Case 6: ring = .16#: attack = 40
+        Case 7: ring = .05#
+        Case 8: attack = 60
+        Case 9: ring = .2#: attack = 20
+        Case 10: attack = 2600: rel = Int(.3# * rate)
+    End Select
+    attack = Int(attack * rate / 22050)
+    If ring > 0 Then n = Int(ring * rate) Else n = dur + rel
+    If hz * 5 < rate / 2 Then h5 = .2#
+    If hz * 7 < rate / 2 Then h7 = 1# / 7
+    If ofs + n > UBound(pool) Then ReDim _Preserve pool(0 To (ofs + n) * 2) As Single
+    For i = 0 To n - 1
+        t = i / rate
+        Select Case inst
+            Case 1 ' soft lead: a few harmonics, slight vibrato
+                v = 0
+                If t > .15# Then v = t - .15#
+                ph = ph + hzStep * (1 + .004# * Sin(t * 31) * v)
+                v = Sin(ph) + .3# * Sin(2 * ph) + .12# * Sin(3 * ph)
+                e = .6# + .4# * Exp(-t * 6)
+            Case 2 ' round bass
+                ph = ph + hzStep
+                v = Sin(ph) - Sin(3 * ph) / 9 + Sin(5 * ph) / 25
+                e = .5# + .5# * Exp(-t * 5)
+            Case 3 ' pluck
+                ph = ph + hzStep
+                v = Sin(ph) + .25# * Sin(2 * ph) * Exp(-t * 12)
+                e = Exp(-t * 7)
+            Case 4 ' bell
+                ph = ph + hzStep
+                v = Sin(ph) + .3# * Sin(2.76# * ph) * Exp(-t * 4) + .12# * Sin(5.4# * ph) * Exp(-t * 9)
+                e = Exp(-t * 2.4#)
+            Case 5 ' marimba
+                ph = ph + hzStep
+                v = Sin(ph) + .35# * Sin(4 * ph) * Exp(-t * 30)
+                e = Exp(-t * 7)
+            Case 6 ' kick: a quick drop in pitch
+                ph = ph + TAU * (45 + 75 * Exp(-t * 30)) / rate
+                v = Sin(ph)
+                e = Exp(-t * 18)
+            Case 7 ' hat: filtered noise
+                nz = noise# * 2 - 1
+                v = nz - prev: prev = nz
+                e = Exp(-t * 70)
+            Case 8 ' square: odd harmonics
+                ph = ph + hzStep
+                v = .7# * (Sin(ph) + Sin(3 * ph) / 3 + h5 * Sin(5 * ph) + h7 * Sin(7 * ph))
+                e = .6# + .4# * Exp(-t * 9)
+            Case 9 ' snare: noise over a short thump
+                nz = noise# * 2 - 1
+                ph = ph + TAU * (170 + 90 * Exp(-t * 40)) / rate
+                v = .8# * nz + .7# * Sin(ph) * Exp(-t * 12)
+                e = Exp(-t * 22)
+            Case 10 ' pad: two slightly detuned voices, slow to start and stop
+                ph = ph + hzStep
+                v = .5# * (Sin(ph * .997#) + Sin(ph * 1.003#)) + .15# * Sin(2 * ph)
+                e = 1
+        End Select
+        If i < attack Then e = e * i / attack
+        If ring = 0 And i > dur Then e = e * (1 - (i - dur) / rel)
+        pool(ofs + i) = v * e * (1 - i / n) ' always fade to silence, no clicks
+    Next
+    makeNote& = n
+End Function
+
+' The same pseudo-random numbers as an unseeded Rnd.
+Function noise#
+    noiseSeed = (noiseSeed * 16598013 + 12820163) Mod 16777216
+    noise# = noiseSeed / 16777216
+End Function
+
+' Adds a note to mix(). In a loop, what rings past the end wraps round to the start.
+' Notes repeat a lot in a song, so each one is made once and kept in pool().
+Sub mixNote (st As Long, k As Long, dur As Long, vol As Double, inst As Long, rate As Long, wraps As Long)
+    Dim i As Long, c As Long, ofs As Long, n As Long, at As Long
+    c = -1
+    If inst <> 7 And inst <> 9 Then ' noise is different every time
+        For i = 0 To madeCount - 1
+            If made(i).k = k Then If made(i).inst = inst And made(i).d = dur And made(i).rate = rate Then c = i: Exit For
+        Next
+    End If
+    If c >= 0 Then
+        ofs = made(c).ofs: n = made(c).n
+    Else
+        ofs = poolUsed
+        n = makeNote&(ofs, k, dur, inst, rate)
+        If inst <> 7 And inst <> 9 Then
+            If madeCount > UBound(made) Then ReDim _Preserve made(0 To madeCount * 2) As MadeT
+            made(madeCount).k = k: made(madeCount).inst = inst: made(madeCount).d = dur: made(madeCount).rate = rate
+            made(madeCount).ofs = ofs: made(madeCount).n = n
+            madeCount = madeCount + 1
+            poolUsed = poolUsed + n
+        End If
+    End If
+    at = st
+    For i = ofs To ofs + n - 1
+        If at >= mixLen Then
+            If wraps = 0 Then Exit For
+            at = at Mod mixLen
+        End If
+        mix(at) = mix(at) + pool(i) * vol
+        at = at + 1
+    Next
+End Sub
+
+' The current song into mix(0 to mixLen - 1). Listening leaves out what is muted.
+Sub renderSong (rate As Long, listening As Long)
+    Dim i As Long, stepLen As Long, peak As Double, f As Double
+    If poolUsed > 20000000 Then poolUsed = 0: madeCount = 0
+    buildEvents
+    stepLen = stepSamples&(rate)
+    mixLen = sBars * sSteps * stepLen
+    If sLoops = 0 Then mixLen = mixLen + Int(1.7# * rate) ' room for the last notes to ring
+    ReDim mix(0 To mixLen - 1) As Single
+    noiseSeed = 327680
+    For i = 0 To evCount - 1
+        If listening = 0 Or isSilent&(ev(i).part) = 0 Then
+            mixNote ev(i).s * stepLen, ev(i).k, ev(i).d * stepLen, ev(i).vol, ev(i).inst, rate, sLoops
+        End If
+    Next
+    For i = 0 To mixLen - 1
+        If Abs(mix(i)) > peak Then peak = Abs(mix(i))
+    Next
+    If peak > 0 Then
+        f = sGain / peak
+        For i = 0 To mixLen - 1: mix(i) = mix(i) * f: Next
+    End If
+End Sub
+
+Sub renderNote (k As Long, seconds As Double, inst As Long, vol As Double) ' for previews
+    Dim dur As Long
+    dur = Int(seconds * RATE22)
+    mixLen = dur + Int(1.7# * RATE22)
+    ReDim mix(0 To mixLen - 1) As Single
+    mixNote 0, k, dur, vol, inst, RATE22, 0
+End Sub
+
+' mix() as 16-bit samples in pcm()
+Sub mixToPcm
+    Dim i As Long, v As Long
+    ReDim pcm(0 To mixLen - 1) As Integer
+    For i = 0 To mixLen - 1
+        v = Int(mix(i) * 32767 + .5)
+        If v > 32767 Then v = 32767
+        If v < -32768 Then v = -32768
+        pcm(i) = v
+    Next
+End Sub
+$Checking:On
+
+Function stepSamples& (rate As Long)
+    stepSamples& = Int(60 / sBpm / sBeat * rate)
+End Function
+
+' mix() as a WAV file.
+Function wavFile$ (rate As Long, bits As Long)
+    Dim d As String, i As Long, n As Long, v As Long, m As _MEM, size As Long
+    If bits = 16 Then
+        mixToPcm
+        d = Space$(mixLen * 2)
+        m = _Mem(pcm())
+        _MemGet m, m.OFFSET, d
+        _MemFree m
+    Else
+        d = Space$(mixLen)
+        For i = 0 To mixLen - 1
+            v = Int(mix(i) * 127 + .5) + 128
+            If v < 0 Then v = 0
+            If v > 255 Then v = 255
+            Asc(d, i + 1) = v
+        Next
+    End If
+    n = Len(d): size = bits \ 8
+    If n And 1 Then d = d + Chr$(0)
+    wavFile$ = "RIFF" + MKL$(36 + Len(d)) + "WAVEfmt " + MKL$(16) + MKI$(1) + MKI$(1) + MKL$(rate) + MKL$(rate * size) + MKI$(size) + MKI$(bits) + "data" + MKL$(n) + d
+End Function
+
+'--- FLAC: 16-bit mono, fixed predictors, Rice coded. Lossless.
+
+$Checking:Off
+Sub putBits (v As Long, bits As Long) ' most significant first
+    Dim i As Long
+    For i = bits - 1 To 0 Step -1
+        bitAcc = bitAcc * 2
+        If v And _ShL(1~&, i) Then bitAcc = bitAcc + 1
+        bitN = bitN + 1
+        If bitN = 8 Then
+            If byteN > UBound(bytes) Then ReDim _Preserve bytes(0 To byteN * 2) As _Unsigned _Byte
+            bytes(byteN) = bitAcc
+            byteN = byteN + 1: bitAcc = 0: bitN = 0
+        End If
+    Next
+End Sub
+
+Function crcOf& (from As Long, bits As Long, poly As Long)
+    Dim i As Long, j As Long, c As Long, top As Long, mask As Long
+    top = _ShL(1, bits - 1): mask = _ShL(1, bits) - 1
+    For i = from To byteN - 1
+        c = c Xor _ShL(bytes(i), bits - 8)
+        For j = 1 To 8
+            If c And top Then c = ((c * 2) Xor poly) And mask Else c = (c * 2) And mask
+        Next
+    Next
+    crcOf& = c
+End Function
+
+Function flacFile$ (rate As Long)
+    Const BLOCK = 4096
+    Dim f As Long, a As Long, n As Long, i As Long, o As Long, order As Long, p As Long, po As Long, size As Long
+    Dim total As _Integer64, least As _Integer64, u As Long, k As Long, q As Long, frameAt As Long, hi As Long, s As String, m As _MEM
+    Dim res(0 To BLOCK) As Long, best(0 To BLOCK) As Long
+    mixToPcm
+    byteN = 0: bitN = 0: bitAcc = 0
+    putBits &H664C, 16: putBits &H6143, 16 ' "fLaC"
+    putBits &H80, 8: putBits 34, 24 ' STREAMINFO, the only metadata
+    putBits BLOCK, 16: putBits BLOCK, 16
+    putBits 0, 24: putBits 0, 24 ' frameAt sizes unknown
+    putBits rate, 20: putBits 0, 3: putBits 15, 5
+    putBits 0, 4: putBits mixLen, 32
+    For i = 1 To 16: putBits 0, 8: Next ' no MD5
+    Do While f * BLOCK < mixLen
+        a = f * BLOCK
+        n = _Min(BLOCK, mixLen - a)
+        frameAt = byteN
+        ' keep differencing; the order with the smallest residual wins
+        least = -1
+        For i = 0 To n - 1: res(i) = pcm(a + i): Next
+        For o = 0 To _Min(4, n - 1)
+            If o Then
+                For i = n - 1 To o Step -1: res(i) = res(i) - res(i - 1): Next
+                res(o - 1) = 0
+            End If
+            total = 0
+            For i = o To n - 1: total = total + Abs(res(i)): Next
+            If least < 0 Or total < least Then
+                least = total: order = o
+                For i = o To n - 1: best(i) = res(i): Next
+            End If
+        Next
+        putBits &HFFF8&, 16
+        putBits 7, 4 ' block size follows as 16 bits
+        If rate = 22050 Then putBits 6, 4 Else If rate = 44100 Then putBits 9, 4 Else putBits 0, 4
+        putBits 0, 4: putBits 4, 3: putBits 0, 1 ' mono, 16 bits
+        If f < 128 Then
+            putBits f, 8
+        ElseIf f < 2048 Then
+            putBits &HC0 Or f \ 64, 8: putBits &H80 Or (f And 63), 8
+        Else
+            putBits &HE0 Or f \ 4096, 8: putBits &H80 Or ((f \ 64) And 63), 8: putBits &H80 Or (f And 63), 8
+        End If
+        putBits n - 1, 16
+        putBits crcOf&(frameAt, 8, 7), 8
+        putBits (8 + order) * 2, 8 ' fixed predictor of this order
+        For i = 0 To order - 1: putBits pcm(a + i) And &HFFFF&, 16: Next
+        po = 0: If n = BLOCK Then po = 4 ' 16 Rice partitions
+        size = n \ _ShL(1, po)
+        putBits 0, 2: putBits po, 4
+        For p = 0 To _ShL(1, po) - 1
+            i = p * size: If p = 0 Then i = order
+            hi = (p + 1) * size
+            total = 0
+            For o = i To hi - 1
+                If best(o) < 0 Then best(o) = -2 * best(o) - 1 Else best(o) = 2 * best(o)
+                total = total + best(o)
+            Next
+            k = 0
+            Do While k < 14
+                If (hi - i) * _ShL(1&&, k + 1) >= total Then Exit Do
+                k = k + 1
+            Loop
+            putBits k, 4
+            For o = i To hi - 1
+                u = best(o)
+                q = _ShR(u, k)
+                Do While q > 24: putBits 0, 24: q = q - 24: Loop
+                putBits 1, q + 1
+                putBits u And (_ShL(1, k) - 1), k
+            Next
+        Next
+        Do While bitN: putBits 0, 1: Loop
+        putBits crcOf&(frameAt, 16, &H8005&), 16
+        f = f + 1
+    Loop
+    s = Space$(byteN)
+    m = _Mem(bytes())
+    _MemGet m, m.OFFSET, s
+    _MemFree m
+    flacFile$ = s
+End Function
+$Checking:On
+
+'--- MIDI, to carry a tune on in other music software
+
+Function bigEnd$ (v As Long, n As Long)
+    Dim i As Long, o As String
+    For i = n - 1 To 0 Step -1: o = o + Chr$(_ShR(v, 8 * i) And 255): Next
+    bigEnd$ = o
+End Function
+
+Function midiTrack$ (d As String)
+    midiTrack$ = "MTrk" + bigEnd$(Len(d) + 4, 4) + d + Chr$(0) + Chr$(255) + Chr$(47) + Chr$(0)
+End Function
+
+Function midiFile$
+    Const PPQ = 480
+    Dim i As Long, j As Long, n As Long, p As Long, ch As Long, nextCh As Long, k As Long, vel As Long, tick As Long, at As Long
+    Dim o As String, t As String, parts As Long, tempo As Long, program As Long, stepTicks As Double
+    Dim seen(0 To DRUMPART) As Long
+    buildEvents
+    stepTicks = PPQ / sBeat
+    tempo = Int(60000000 / sBpm + .5)
+    t = Left$(sTitle, 100)
+    o = midiTrack$(Chr$(0) + Chr$(255) + Chr$(3) + Chr$(Len(t)) + t + Chr$(0) + Chr$(255) + Chr$(81) + Chr$(3) + bigEnd$(tempo, 3))
+    parts = 1
+    For p = 0 To evCount - 1
+        If seen(ev(p).part) Then _Continue
+        seen(ev(p).part) = -1
+        ReDim tk(0 To evCount * 2) As Long, msg(0 To evCount * 2) As String
+        If ev(p).part = DRUMPART Then
+            ch = 9: t = ""
+        Else
+            If nextCh = 9 Then nextCh = 10
+            ch = nextCh Mod 16: nextCh = nextCh + 1
+            Select Case ev(p).inst
+                Case 1: program = 82
+                Case 2: program = 32
+                Case 3: program = 24
+                Case 4: program = 14
+                Case 5: program = 12
+                Case 8: program = 80
+                Case 10: program = 89
+            End Select
+            t = Chr$(0) + Chr$(&HC0 Or ch) + Chr$(program) ' before any note
+        End If
+        n = 0
+        For i = p To evCount - 1
+            If ev(i).part = ev(p).part Then
+                k = ev(i).k
+                If ev(i).inst = 6 Then k = 36
+                If ev(i).inst = 7 Then k = 42
+                If ev(i).inst = 9 Then k = 38
+                vel = _Min(127, _Max(1, Int(40 + ev(i).vol * 220 + .5)))
+                tk(n) = Int(ev(i).s * stepTicks + .5): msg(n) = Chr$(&H90 Or ch) + Chr$(k) + Chr$(vel)
+                tk(n + 1) = Int((ev(i).s + ev(i).d) * stepTicks + .5): msg(n + 1) = Chr$(&H80 Or ch) + Chr$(k) + Chr$(0)
+                n = n + 2
+            End If
+        Next
+        For i = 1 To n - 1 ' in order, note-offs before note-ons
+            For j = i To 1 Step -1
+                If tk(j - 1) < tk(j) Then Exit For
+                If tk(j - 1) = tk(j) And (Asc(msg(j - 1)) And 240) <= (Asc(msg(j)) And 240) Then Exit For
+                Swap tk(j - 1), tk(j): Swap msg(j - 1), msg(j)
+            Next
+        Next
+        at = 0
+        For i = 0 To n - 1
+            tick = tk(i) - at: at = tk(i)
+            If tick >= 2097152 Then t = t + Chr$((tick \ 2097152 And 127) Or 128)
+            If tick >= 16384 Then t = t + Chr$((tick \ 16384 And 127) Or 128)
+            If tick >= 128 Then t = t + Chr$((tick \ 128 And 127) Or 128)
+            t = t + Chr$(tick And 127) + msg(i)
+        Next
+        o = o + midiTrack$(t)
+        parts = parts + 1
+    Next
+    midiFile$ = "MThd" + bigEnd$(6, 4) + bigEnd$(1, 2) + bigEnd$(parts, 2) + bigEnd$(PPQ, 2) + o
+End Function
+
+'--- listening
+
+Function isSilent& (part As Long)
+    If solo >= 0 Then isSilent& = part <> solo Else isSilent& = muted(part)
+End Function
+
+Sub startPlay (atStep As Double)
+    Dim h As Long
+    renderSong RATE22, -1
+    h = _SndOpen(wavFile$(RATE22, 16), "memory")
+    stopPlay
+    dirty = -1
+    If h <= 0 Then toast "The sound can't be played": Exit Sub
+    tune = h
+    tuneStep = stepSamples&(RATE22) / RATE22
+    tuneLen = mixLen / RATE22
+    tuneLoops = sLoops
+    If atStep * tuneStep < tuneLen Then _SndSetPos tune, atStep * tuneStep
+    If sLoops Then _SndLoop tune Else _SndPlay tune
+End Sub
+
+Sub stopPlay
+    If tune > 0 Then _SndStop tune: _SndClose tune
+    tune = 0: refreshIn = 0
+    dirty = -1
+End Sub
+
+Function playStep# ' where it is, in steps
+    playStep# = _SndGetPos(tune) / tuneStep
+End Function
+
+Sub preview (k As Long, inst As Long, vol As Double)
+    Dim h As Long
+    renderNote k, .25, inst, vol * .6
+    h = _SndOpen(wavFile$(RATE22, 16), "memory")
+    If h <= 0 Then Exit Sub
+    previewAt = (previewAt + 1) Mod 8
+    If previews(previewAt) > 0 Then _SndClose previews(previewAt)
+    previews(previewAt) = h
+    _SndPlay h
+End Sub

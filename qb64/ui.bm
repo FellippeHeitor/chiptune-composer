@@ -1,0 +1,517 @@
+' Drawing and widgets. Every widget is drawn and handled by one call per frame:
+' button&() is true in the frame it is clicked, textBox&() when its text was
+' changed and lx, and so on. Widgets are told apart by a name.
+
+'--- drawing
+
+Function fade~& (c As _Unsigned Long, a As Single) ' a colour with an opacity from 0 to 1
+    fade~& = _RGBA32(_Red32(c), _Green32(c), _Blue32(c), a * 255)
+End Function
+
+Sub fillRect (x As Long, y As Long, w As Long, h As Long, c As _Unsigned Long)
+    If w > 0 And h > 0 Then Line (x, y)-(x + w - 1, y + h - 1), c, BF
+End Sub
+
+Sub roundRect (x As Long, y As Long, w As Long, h As Long, radius As Long, c As _Unsigned Long)
+    Dim r As Long, i As Long, k As Long, d As Single, edge As _Unsigned Long
+    If w <= 0 Or h <= 0 Then Exit Sub
+    r = _Min(radius, _Min(w, h) \ 2)
+    fillRect x, y + r, w, h - 2 * r, c
+    For i = 0 To r - 1
+        d = r - Sqr(r * r - (r - i - .5) ^ 2)
+        k = Int(d)
+        edge = fade~&(c, (1 - (d - k)) * _Alpha32(c) / 255)
+        fillRect x + k + 1, y + i, w - 2 * k - 2, 1, c
+        fillRect x + k + 1, y + h - 1 - i, w - 2 * k - 2, 1, c
+        If w - 2 * k >= 2 Then
+            PSet (x + k, y + i), edge: PSet (x + w - 1 - k, y + i), edge
+            PSet (x + k, y + h - 1 - i), edge: PSet (x + w - 1 - k, y + h - 1 - i), edge
+        End If
+    Next
+End Sub
+
+Sub framed (x As Long, y As Long, w As Long, h As Long, fill As _Unsigned Long, border As _Unsigned Long)
+    roundRect x, y, w, h, 6, border
+    roundRect x + 1, y + 1, w - 2, h - 2, 5, fill
+End Sub
+
+Function isPlain& (t As String) ' ASCII only
+    Dim i As Long
+    For i = 1 To Len(t)
+        If Asc(t, i) > 126 Then Exit Function
+    Next
+    isPlain& = -1
+End Function
+
+Function textWidth& (t As String, f As Long)
+    If Len(t) = 0 Then Exit Function
+    _Font f
+    If isPlain&(t) Then textWidth& = _PrintWidth(t) Else textWidth& = _UPrintWidth(t, 8, f)
+End Function
+
+Sub textAt (x As Long, midY As Long, t As String, f As Long, c As _Unsigned Long) ' centred on midY
+    If Len(t) = 0 Then Exit Sub
+    _Font f
+    Color c
+    If isPlain&(t) Then
+        _PrintString (x, midY - _FontHeight(f) \ 2 + 1), t
+    Else
+        _UPrintString (x, midY - _FontHeight(f) \ 2 + 1), t, , 8, f
+    End If
+End Sub
+
+Function fitted$ (t As String, w As Long, f As Long) ' cut to a width
+    Dim n As Long
+    If textWidth&(t, f) <= w Then fitted$ = t: Exit Function
+    n = Len(t)
+    Do While n > 0
+        If (Asc(t, n) And 192) <> 128 Then If textWidth&(Left$(t, n - 1) + "...", f) <= w Then Exit Do
+        n = n - 1
+    Loop
+    If n > 0 Then fitted$ = Left$(t, n - 1) + "..."
+End Function
+
+Sub textMid (x As Long, y As Long, w As Long, h As Long, t As String, f As Long, c As _Unsigned Long)
+    Dim s As String
+    s = fitted$(t, w - 4, f)
+    textAt x + (w - textWidth&(s, f)) \ 2, y + h \ 2, s, f, c
+End Sub
+
+'--- input
+
+Function inside& (x As Long, y As Long, w As Long, h As Long)
+    inside& = mx >= x And mx < x + w And my >= y And my < y + h
+End Function
+
+Function hot& (x As Long, y As Long, w As Long, h As Long) ' the mouse is over it and it can be used
+    If uiOn = 0 Then Exit Function
+    If mx < clipL Or mx >= clipR Then Exit Function
+    hot& = inside&(x, y, w, h)
+End Function
+
+Sub readInput
+    Dim k As Long, b As Long, moved As Long
+    mPress = 0: mRelease = 0: rPress = 0: wheelY = 0: wheelX = 0: nKeys = 0
+    If Len(scriptFile) Then readScript: Exit Sub
+    Do While _MouseInput
+        moved = -1
+        wheelY = wheelY + _MouseWheel
+        wheelX = wheelX + _MouseWheel(1)
+        mx = _MouseX: my = _MouseY
+        b = _MouseButton(1)
+        If b <> mDown Then
+            mDown = b
+            If b Then mPress = -1 Else mRelease = -1
+            Exit Do ' one click a frame, so that none gets lost
+        End If
+        b = _MouseButton(2)
+        If b <> rDown Then
+            rDown = b
+            If b Then rPress = -1
+            Exit Do
+        End If
+    Loop
+    Do
+        k = _KeyHit
+        If k = 0 Then Exit Do
+        If k > 0 And nKeys <= UBound(keyQ) Then keyQ(nKeys) = k: nKeys = nKeys + 1
+        moved = -1
+    Loop
+    keyShift = _KeyDown(100303) Or _KeyDown(100304)
+    keyMod = _KeyDown(100305) Or _KeyDown(100306)
+    If _KeyDown(100307) Then keyMod = 0 ' AltGr
+    $If MAC Then
+        keyMod = keyMod Or _KeyDown(100311) Or _KeyDown(100312) Or _KeyDown(100309) Or _KeyDown(100310)
+    $End If
+    If moved Then dirty = -1
+End Sub
+
+' A line of the test script per frame: see test/qb64-app.js
+Sub readScript
+    Dim ln As String, w As String, p As Long, i As Long
+    If EOF(9) Then System
+    Line Input #9, ln
+    p = 1
+    dirty = -1
+    keyMod = 0: keyShift = 0
+    Select Case nextWord$(ln, p)
+        Case "move": mx = Val(nextWord$(ln, p)): my = Val(nextWord$(ln, p))
+        Case "down": mDown = -1: mPress = -1
+        Case "up": mDown = 0: mRelease = -1
+        Case "right": rPress = -1
+        Case "wheel": wheelY = Val(nextWord$(ln, p)): wheelX = Val(nextWord$(ln, p))
+        Case "key": keyQ(0) = Val(nextWord$(ln, p)): nKeys = 1
+        Case "mod": keyMod = -1: keyQ(0) = Val(nextWord$(ln, p)): nKeys = 1
+        Case "shift": keyShift = -1: keyQ(0) = Val(nextWord$(ln, p)): nKeys = 1
+        Case "type"
+            w = Mid$(ln, 6)
+            For i = 1 To Len(w): keyQ(i - 1) = Asc(w, i): Next
+            nKeys = Len(w)
+        Case "wait": _Delay Val(nextWord$(ln, p))
+        Case "shot": _SaveImage nextWord$(ln, p)
+        Case "dump": i = writeAll&(nextWord$(ln, p), projectText$)
+        Case "state": i = writeAll&(nextWord$(ln, p), "playing" + Str$(tune > 0) + " song" + Str$(cur) + " start" + Str$(startStep) + " modal " + modal + Chr$(10))
+    End Select
+End Sub
+
+Sub setCursor (shape As String)
+    If shape <> cursorNow Then _MouseShow shape: cursorNow = shape
+End Sub
+
+'--- widgets
+
+' look: 0 normal, 1 accent, 2 pressed, 3 bare, 4 disabled
+Function button& (id As String, x As Long, y As Long, w As Long, h As Long, cap As String, look As Long, f As Long)
+    Dim over As Long, ink As _Unsigned Long, border As _Unsigned Long
+    over = hot&(x, y, w, h) And look <> 4
+    ink = INKCOLOR: border = LINECOLOR
+    If over And (active = "" Or active = id) Then border = SOFTCOLOR
+    Select Case look
+        Case 0: framed x, y, w, h, RAISECOLOR, border
+        Case 1: ink = BGCOLOR: roundRect x, y, w, h, 6, ORANGE
+        Case 2: ink = BGCOLOR: roundRect x, y, w, h, 6, INKCOLOR
+        Case 3: If over And active = "" Then roundRect x, y, w, h, 6, RAISECOLOR
+        Case 4: ink = fade~&(INKCOLOR, .4): framed x, y, w, h, PANELCOLOR, RAISECOLOR
+    End Select
+    If look = 3 Then textAt x + 12, y + h \ 2, fitted$(cap, w - 20, f), f, ink Else textMid x, y, w, h, cap, f, ink
+    If over And mPress Then active = id
+    If over And mRelease And active = id Then button& = -1: dirty = -1
+End Function
+
+Function checkBox& (id As String, x As Long, y As Long, w As Long, cap As String, isOn As Long) ' true when clicked
+    Dim over As Long
+    over = hot&(x, y, w, 24)
+    If isOn Then
+        roundRect x, y + 3, 18, 18, 4, ORANGE
+        Line (x + 4, y + 12)-(x + 7, y + 15), BGCOLOR: Line (x + 4, y + 13)-(x + 7, y + 16), BGCOLOR
+        Line (x + 7, y + 15)-(x + 13, y + 7), BGCOLOR: Line (x + 7, y + 16)-(x + 13, y + 8), BGCOLOR
+    Else
+        framed x, y + 3, 18, 18, RAISECOLOR, SOFTCOLOR
+    End If
+    textAt x + 26, y + 12, fitted$(cap, w - 26, fBody), fBody, INKCOLOR
+    If over And mPress Then active = id
+    If over And mRelease And active = id Then checkBox& = -1: dirty = -1
+End Function
+
+' Drag to change v; true when it is let go.
+Function slider& (id As String, x As Long, y As Long, w As Long, hi As Double, v As Double)
+    Dim at As Long, f As Double
+    If hot&(x - 4, y - 10, w + 8, 20) And mPress Then active = id
+    f = v / hi
+    If f > 1 Then f = 1
+    If active = id Then
+        f = (mx - x) / w
+        If f < 0 Then f = 0
+        If f > 1 Then f = 1
+        If mRelease Then v = Int(f * hi * 100 + .5) / 100: slider& = -1
+        dirty = -1
+    End If
+    at = f * w
+    roundRect x, y - 3, w, 6, 3, LINECOLOR
+    roundRect x, y - 3, at, 6, 3, ORANGE
+    roundRect x + at - 7, y - 7, 14, 14, 7, ORANGE
+End Function
+
+' Shows item number sel of a |-separated list and offers the rest. The answer is
+' the item that was picked, -1 if none was.
+Function dropDown& (id As String, x As Long, y As Long, w As Long, h As Long, items As String, sel As Long, f As Long)
+    Dim i As Long, ink As _Unsigned Long
+    dropDown& = -1
+    If popDone = id Then dropDown& = popPick: popDone = "": dirty = -1
+    If button&(id, x, y, w, h, "", 0, f) Then
+        popId = id: popItems = items: popSel = sel: popX = x: popY = y: popW = w: popH = h: popFont = f
+    End If
+    textAt x + 8, y + h \ 2, fitted$(itemOf$(items, sel), w - 26, f), f, INKCOLOR
+    For i = 0 To 4: Line (x + w - 17 + i, y + h \ 2 - 2 + i)-(x + w - 9 - i, y + h \ 2 - 2 + i), SOFTCOLOR: Next
+End Function
+
+Function itemOf$ (items As String, n As Long)
+    Dim a As Long, b As Long, i As Long
+    a = 1
+    For i = 1 To n
+        a = InStr(a, items, "|") + 1
+        If a = 1 Then Exit Function
+    Next
+    b = InStr(a, items, "|")
+    If b = 0 Then b = Len(items) + 1
+    itemOf$ = Mid$(items, a, b - a)
+End Function
+
+Sub showPopup ' the open list, on top of everything
+    Dim n As Long, i As Long, x As Long, y As Long, w As Long, rh As Long, h As Long, ink As _Unsigned Long
+    If popId = "" Then Exit Sub
+    n = 1
+    For i = 1 To Len(popItems)
+        If Asc(popItems, i) = 124 Then n = n + 1
+    Next
+    rh = 28: w = popW
+    For i = 0 To n - 1: w = _Max(w, textWidth&(itemOf$(popItems, i), popFont) + 24): Next
+    x = _Min(popX, scrW - w - 6): h = n * rh + 8: y = popY + popH + 2
+    If y + h > scrH Then y = _Max(0, popY - h - 2)
+    framed x, y, w, h, PANELCOLOR, SOFTCOLOR
+    For i = 0 To n - 1
+        ink = INKCOLOR
+        If inside&(x, y + 4 + i * rh, w, rh) Then
+            roundRect x + 4, y + 4 + i * rh, w - 8, rh, 4, ORANGE: ink = BGCOLOR
+            If mPress Then popDone = popId: popPick = i
+        ElseIf i = popSel Then
+            roundRect x + 4, y + 4 + i * rh, w - 8, rh, 4, RAISECOLOR
+        End If
+        textAt x + 12, y + 4 + i * rh + rh \ 2, itemOf$(popItems, i), popFont, ink
+    Next
+    For i = 0 To nKeys - 1
+        If keyQ(i) = 27 Then popId = ""
+    Next
+    If mPress And popOpen Then popId = "": active = "swallow" ' chosen, or clicked elsewhere
+    popOpen = popId <> ""
+    dirty = -1
+End Sub
+
+'--- text editing. The box named focus has its text in edText.
+
+Sub startEdit (id As String, v As String)
+    focus = id: edText = v
+    edAt = Len(v): edFrom = 0: edTop = 0: edLeft = 0: blink = 0
+End Sub
+
+Function textBox& (id As String, x As Long, y As Long, w As Long, h As Long, v As String) ' true when v was changed
+    Dim over As Long, i As Long, lx As Long, border As _Unsigned Long, a As Long, b As Long, done As Long, t As String, cx As Long
+    If focusWant = id Then startEdit id, v: focusWant = "": dirty = -1
+    over = hot&(x, y, w, h)
+    border = LINECOLOR
+    If over Then border = SOFTCOLOR: cursorWant = "text"
+    If mPress And uiOn Then
+        If over And focus <> id Then
+            startEdit id, v
+            active = id
+        ElseIf over Then
+            edAt = letterAt&(edText, mx - x - 8 + edLeft)
+            If keyShift = 0 Then edFrom = edAt
+            active = id + "+"
+        ElseIf focus = id Then
+            done = -1
+        End If
+    End If
+    If focus <> id Then
+        framed x, y, w, h, RAISECOLOR, border
+        textAt x + 8, y + h \ 2, fitted$(v, w - 14, fBody), fBody, INKCOLOR
+        Exit Function
+    End If
+    If active = id + "+" And mDown Then edAt = letterAt&(edText, mx - x - 8 + edLeft)
+    If done = 0 Then editKeys 0
+    For i = 0 To nKeys - 1
+        If keyQ(i) = 13 Or keyQ(i) = 9 Then done = -1
+        If keyQ(i) = 9 Then focusNext = id
+        If keyQ(i) = 27 Then edText = v: done = -1
+    Next
+    cx = textWidth&(Left$(edText, edAt), fBody)
+    If cx - edLeft > w - 18 Then edLeft = cx - w + 18
+    If cx < edLeft Then edLeft = cx
+    framed x, y, w, h, RAISECOLOR, YELLOW
+    ' only what fits
+    a = 0
+    Do While a < Len(edText)
+        If textWidth&(Left$(edText, a), fBody) >= edLeft Then Exit Do
+        a = nextLetter&(edText, a)
+    Loop
+    lx = textWidth&(Left$(edText, a), fBody) - edLeft
+    t = Mid$(edText, a + 1)
+    Do While Len(t) > 0
+        If lx + textWidth&(t, fBody) <= w - 14 Then Exit Do
+        t = Left$(t, prevLetter&(t, Len(t)))
+    Loop
+    If edAt <> edFrom Then
+        a = _Max(0, textWidth&(Left$(edText, _Min(edAt, edFrom)), fBody) - edLeft)
+        b = _Min(w - 14, textWidth&(Left$(edText, _Max(edAt, edFrom)), fBody) - edLeft)
+        fillRect x + 8 + a, y + 5, b - a, h - 10, fade~&(ORANGE, .55)
+    End If
+    textAt x + 8 + lx, y + h \ 2, t, fBody, INKCOLOR
+    If blink < 30 Then fillRect x + 8 + cx - edLeft, y + 6, 1, h - 12, INKCOLOR
+    If done Then
+        focus = "": dirty = -1
+        If edText <> v Then v = edText: textBox& = -1
+    End If
+End Function
+
+Function letterAt& (t As String, px As Long) ' the caret position nearest to a pixel
+    Dim i As Long, w As Long, before As Long, j As Long
+    Do While i < Len(t)
+        j = nextLetter&(t, i)
+        w = textWidth&(Left$(t, j), fBody)
+        If px < (before + w) / 2 Then Exit Do
+        before = w: i = j
+    Loop
+    letterAt& = i
+End Function
+
+Function nextLetter& (t As String, at As Long) ' UTF-8 letters can take several bytes
+    Dim i As Long
+    i = at + 1
+    Do While i < Len(t)
+        If (Asc(t, i + 1) And 192) <> 128 Then Exit Do
+        i = i + 1
+    Loop
+    nextLetter& = _Min(i, Len(t))
+End Function
+
+Function prevLetter& (t As String, at As Long)
+    Dim i As Long
+    i = at - 1
+    Do While i > 0
+        If (Asc(t, i + 1) And 192) <> 128 Then Exit Do
+        i = i - 1
+    Loop
+    prevLetter& = _Max(i, 0)
+End Function
+
+Sub insertText (t As String) ' in place of what is selected
+    Dim a As Long, b As Long
+    a = _Min(edAt, edFrom): b = _Max(edAt, edFrom)
+    edText = Left$(edText, a) + t + Mid$(edText, b + 1)
+    edAt = a + Len(t): edFrom = edAt
+End Sub
+
+Sub editKeys (multi As Long)
+    Dim i As Long, k As Long, t As String, moves As Long, row As Long
+    For i = 0 To nKeys - 1
+        k = keyQ(i): moves = 0: blink = 0
+        If keyMod Then
+            If k > 0 And k < 27 Then k = k + 96
+            Select Case k
+                Case 97, 65: edFrom = 0: edAt = Len(edText)
+                Case 99, 67, 120, 88
+                    If edAt <> edFrom Then
+                        _Clipboard$ = Mid$(edText, _Min(edAt, edFrom) + 1, Abs(edAt - edFrom))
+                        If k = 120 Or k = 88 Then insertText ""
+                    End If
+                Case 118, 86
+                    t = replaced$(replaced$(_Clipboard$, Chr$(13) + Chr$(10), Chr$(10)), Chr$(13), Chr$(10))
+                    If multi = 0 Then t = replaced$(t, Chr$(10), " ")
+                    insertText t
+                Case 19200: edAt = 0: If keyShift = 0 Then edFrom = 0
+                Case 19712: edAt = Len(edText): If keyShift = 0 Then edFrom = edAt
+            End Select
+            _Continue
+        End If
+        Select Case k
+            Case 8
+                If edAt = edFrom Then edFrom = prevLetter&(edText, edAt)
+                insertText ""
+            Case 21248
+                If edAt = edFrom Then edFrom = nextLetter&(edText, edAt)
+                insertText ""
+            Case 13: If multi Then insertText Chr$(10)
+            Case 19200
+                If edAt <> edFrom And keyShift = 0 Then edAt = _Min(edAt, edFrom) Else edAt = prevLetter&(edText, edAt)
+                moves = -1
+            Case 19712
+                If edAt <> edFrom And keyShift = 0 Then edAt = _Max(edAt, edFrom) Else edAt = nextLetter&(edText, edAt)
+                moves = -1
+            Case 18176
+                If multi Then edAt = rowStart(caretRow&) Else edAt = 0
+                moves = -1
+            Case 20224
+                If multi Then edAt = rowEnd(caretRow&) Else edAt = Len(edText)
+                moves = -1
+            Case 18432, 20480, 18688, 20736
+                If multi Then
+                    row = caretRow&
+                    edAt = edAt - rowStart(row)
+                    If k = 18432 Then row = row - 1
+                    If k = 20480 Then row = row + 1
+                    If k = 18688 Then row = row - 12
+                    If k = 20736 Then row = row + 12
+                    row = _Max(0, _Min(rows - 1, row))
+                    edAt = _Min(rowStart(row) + edAt, rowEnd(row))
+                    moves = -1
+                End If
+            Case 32 To 126: insertText Chr$(k)
+            Case 160 To 2047: insertText Chr$(192 Or k \ 64) + Chr$(128 Or (k And 63))
+            Case 2048 To 15103: insertText Chr$(224 Or k \ 4096) + Chr$(128 Or (k \ 64 And 63)) + Chr$(128 Or (k And 63))
+        End Select
+        If moves And keyShift = 0 Then edFrom = edAt
+        If multi Then wrapRows edText
+    Next
+End Sub
+
+' Breaks a text into rows of at most rowWidth letters: rowStart() and rowEnd()
+Sub wrapRows (t As String)
+    Dim a As Long, b As Long, lineEnd As Long, atSpace As Long
+    rows = 0
+    Do
+        lineEnd = InStr(a + 1, t, Chr$(10)) - 1
+        If lineEnd < 0 Then lineEnd = Len(t)
+        Do
+            b = lineEnd: atSpace = 0
+            If b - a > rowWidth Then
+                b = _InStrRev(a + rowWidth + 1, t, " "): atSpace = 1
+                If b <= a Then b = a + rowWidth: atSpace = 0
+            End If
+            If rows > UBound(rowStart) Then
+                ReDim _Preserve rowStart(0 To rows * 2) As Long
+                ReDim _Preserve rowEnd(0 To rows * 2) As Long
+            End If
+            rowStart(rows) = a: rowEnd(rows) = b - atSpace
+            rows = rows + 1
+            a = b
+        Loop While b < lineEnd
+        a = lineEnd + 1
+    Loop While a <= Len(t)
+End Sub
+
+Function caretRow&
+    Dim i As Long
+    For i = rows - 1 To 1 Step -1
+        If rowStart(i) <= edAt Then Exit For
+    Next
+    caretRow& = _Max(i, 0)
+End Function
+
+' A box with many rows of fixed-width text. With canEdit it edits edText.
+Sub textArea (x As Long, y As Long, w As Long, h As Long, t As String, canEdit As Long, top As Long)
+    Dim cw As Long, rh As Long, shown As Long, i As Long, a As Long, b As Long, row As Long, before As Long
+    cw = textWidth&("MMMMMMMMMM", fMono) / 10: rh = _FontHeight(fMono) + 1
+    rowWidth = (w - 26) \ cw: shown = (h - 12) \ rh
+    before = edAt
+    If canEdit Then
+        wrapRows edText
+        If hot&(x, y, w, h) Then
+            cursorWant = "text"
+            If mPress Then active = "area"
+        End If
+        If active = "area" And mDown Then
+            row = _Max(0, _Min(rows - 1, top + Int((my - y - 6) / rh)))
+            edAt = _Max(rowStart(row), _Min(rowEnd(row), rowStart(row) + Int((mx - x - 8) / cw + .5)))
+            If mPress And keyShift = 0 Then edFrom = edAt
+            blink = 0
+        End If
+        editKeys -1
+        wrapRows edText
+        If edAt <> before Then
+            row = caretRow&
+            If row < top Then top = row
+            If row >= top + shown Then top = row - shown + 1
+        End If
+    Else
+        wrapRows t
+    End If
+    If hot&(x, y, w, h) Then top = top + Sgn(wheelY) * -Int(-Abs(wheelY) * 2)
+    top = _Max(0, _Min(top, rows - shown))
+    framed x, y, w, h, BGCOLOR, LINECOLOR
+    For i = top To _Min(rows, top + shown) - 1
+        If canEdit Then
+            a = _Max(_Min(edAt, edFrom), rowStart(i)) - rowStart(i): b = _Min(_Max(edAt, edFrom), rowEnd(i)) - rowStart(i)
+            If b > a Then fillRect x + 8 + a * cw, y + 6 + (i - top) * rh, (b - a) * cw, rh, fade~&(ORANGE, .5)
+        End If
+        textAt x + 8, y + 6 + (i - top) * rh + rh \ 2, Mid$(t, rowStart(i) + 1, rowEnd(i) - rowStart(i)), fMono, INKCOLOR
+    Next
+    If canEdit Then
+        row = caretRow&
+        If blink < 30 And row >= top And row < top + shown Then fillRect x + 8 + (edAt - rowStart(row)) * cw, y + 6 + (row - top) * rh, 1, rh, YELLOW
+    End If
+    If rows > shown Then fillRect x + w - 8, y + 6 + (h - 12) * top / rows, 4, _Max(12, (h - 12) * shown / rows), SOFTCOLOR
+End Sub
+
+Sub toast (t As String)
+    toastText = t: toastLeft = 210: dirty = -1
+End Sub

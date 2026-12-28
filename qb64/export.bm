@@ -1,0 +1,315 @@
+' The code exports, the same text as js/codegen.js makes, and writing files.
+' They work on the songs with picked(i) set, and leave another song loaded.
+
+' What is between two marks of an embedded JavaScript file.
+Function between$ (src As String, a As String, b As String)
+    Dim t As String, p As Long
+    t = replaced$(src, Chr$(13), "")
+    p = InStr(t, a) + Len(a)
+    between$ = Mid$(t, p, _InStrRev(t, b) - p)
+End Function
+
+Function wordChars$ (s As String) ' letters, digits, _ and -; anything else becomes one _
+    Dim i As Long, o As String, bad As Long
+    For i = 1 To Len(s)
+        Select Case Asc(s, i)
+            Case 48 To 57, 65 To 90, 97 To 122, 95, 45: o = o + Mid$(s, i, 1): bad = 0
+            Case Else: If bad = 0 Then o = o + "_": bad = -1
+        End Select
+    Next
+    wordChars$ = o
+End Function
+
+' A different file name for each picked song, in songBase().
+Sub nameFiles
+    Dim i As Long, j As Long, n As Long, b As String, t As String, nth As Long, clash As Long
+    ReDim songBase(0 To nSongs) As String
+    For i = 0 To nSongs - 1
+        If picked(i) = 0 Then _Continue
+        loadSong i
+        If Len(sFile) Then b = sFile Else b = LCase$(sTitle)
+        b = wordChars$(b)
+        Do While Left$(b, 1) = "_": b = Mid$(b, 2): Loop
+        Do While Right$(b, 1) = "_": b = Left$(b, Len(b) - 1): Loop
+        If b = "" Then b = "song" + num$(nth)
+        t = b: n = 2
+        Do
+            clash = 0
+            For j = 0 To i - 1
+                If picked(j) Then If LCase$(songBase(j)) = LCase$(t) Then clash = -1
+            Next
+            If clash = 0 Then Exit Do
+            t = b + "_" + num$(n): n = n + 1
+        Loop
+        songBase(i) = t
+        nth = nth + 1
+    Next
+End Sub
+
+' Splits a list of words into pieces of at most about width letters: wrapped(0 to n - 1)
+Function wrapWords& (text As String, most As Long)
+    Dim a As Long, b As Long, n As Long, w As String
+    ReDim wrapped(0 To Len(text) \ 2 + 1) As String
+    a = 1
+    Do
+        b = InStr(a, text, " ")
+        If b = 0 Then b = Len(text) + 1
+        w = Mid$(text, a, b - a)
+        If Len(wrapped(n)) = 0 Then
+            wrapped(n) = w
+        ElseIf Len(wrapped(n)) + Len(w) + 1 > most Then
+            wrapped(n) = wrapped(n) + " "
+            n = n + 1: wrapped(n) = w
+        Else
+            wrapped(n) = wrapped(n) + " " + w
+        End If
+        a = b + 1
+    Loop While b <= Len(text)
+    wrapWords& = n + 1
+End Function
+
+' The song as lines of BASIC that build it in s.
+Function qbSong$
+    Dim text As String, a As Long, b As Long, l As String, ln As String, i As Long, n As Long, o As String
+    text = formatSong$
+    a = 1
+    Do While a <= Len(text)
+        b = InStr(a, text, Chr$(10))
+        l = Mid$(text, a, b - a)
+        a = b + 1
+        If Left$(l, 6) = "title " Or Left$(l, 5) = "file " Then _Continue ' not needed to make the sound
+        If Len(ln) + Len(l) > 90 And Len(ln) > 0 Then qbLine o, ln
+        n = wrapWords&(l + "|", 90)
+        For i = 0 To n - 1
+            ln = ln + wrapped(i)
+            If i < n - 1 Then qbLine o, ln
+        Next
+    Loop
+    If Len(ln) Then qbLine o, ln
+    qbSong$ = o
+End Function
+
+Sub qbLine (o As String, ln As String)
+    o = o + "            s = "
+    If InStr(o, Chr$(10)) Then o = o + "s + "
+    o = o + Chr$(34) + ln + Chr$(34) + Chr$(10)
+    ln = ""
+End Sub
+
+Function qbCode$ (folderName As String, webAddress As String)
+    Dim o As String, nl As String, q As String, folder As String, web As String, i As Long, n As Long, listed As String, names As String, texts As String, firstLoops As Long
+    nl = Chr$(10): q = Chr$(34)
+    folder = replaced$(_Trim$(folderName), q, "")
+    Do While Len(folder) > 0 And InStr("/\", Right$(folder, 1)) > 0: folder = Left$(folder, Len(folder) - 1): Loop
+    web = replaced$(_Trim$(webAddress), q, "")
+    nameFiles
+    For i = 0 To nSongs - 1
+        If picked(i) = 0 Then _Continue
+        loadSong i
+        If n = 0 Then firstLoops = sLoops
+        If n Then listed = listed + ", "
+        listed = listed + num$(n) + " = " + sTitle
+        names = names + "        Case " + num$(n) + ": chipFile$ = " + q
+        If Len(folder) Then names = names + folder + "/"
+        names = names + songBase(i) + ".wav" + q + nl
+        texts = texts + "        Case " + num$(n) + " ' " + sTitle + nl + qbSong$
+        n = n + 1
+    Next
+    o = "' Music made with Chiptune Composer. Paste this at the end of your program, or" + nl
+    o = o + "' save it next to it and end the program with '$Include:'chipmusic.bm'" + nl + "'" + nl
+    o = o + "' To use it:" + nl + "'     Dim tune As Long" + nl + "'     tune = chipOpen&(0) ' " + listed + nl
+    If firstLoops Then o = o + "'     _SndLoop tune" + nl Else o = o + "'     _SndPlay tune" + nl
+    o = o + "'" + nl + "' A native build writes any missing WAV on startup, so the game doesn't need to" + nl
+    o = o + "' ship them. After changing a song, delete its WAV and run the game again." + nl
+    o = o + "' QBJS can't write files: add the WAVs to the project, or host them and set" + nl
+    o = o + "' the address in chipOpen&." + nl + nl
+    o = o + "' Opens song n, making its file first if needed. Returns a _SndOpen handle." + nl
+    o = o + "Function chipOpen& (n As Long)" + nl + "    Dim f As String" + nl + "    f = chipFile$(n)" + nl
+    o = o + "    If f = " + q + q + " Then Exit Function" + nl + "$If WEB Then" + nl
+    If Len(web) Then
+        Do While Right$(web, 1) = "/": web = Left$(web, Len(web) - 1): Loop
+        o = o + "    If Not _FileExists(f) Then f = " + q + web + "/" + q + " + f" + nl
+    End If
+    o = o + "$Else" + nl
+    If Len(folder) Then o = o + "    If Not _DirExists(" + q + folder + q + ") Then MkDir " + q + folder + q + nl
+    o = o + "    If Not _FileExists(f) Then chipMakeWav chipSong$(n), f" + nl + "$End If" + nl
+    o = o + "    chipOpen& = _SndOpen(f)" + nl + "End Function" + nl + nl
+    o = o + "Function chipFile$ (n As Long)" + nl + "    Select Case n" + nl + names + "    End Select" + nl + "End Function" + nl + nl
+    o = o + "$If WEB Then" + nl + "$Else" + nl + "' The songs, in the composer's text format with | between lines." + nl
+    o = o + "Function chipSong$ (n As Long)" + nl + "    Dim s As String" + nl + "    Select Case n" + nl + texts
+    o = o + "    End Select" + nl + "    chipSong$ = s" + nl + "End Function" + nl + nl
+    qbCode$ = o + between$(_Embedded$("runtime"), "String.raw`" + nl, "`.trimStart") + "$End If" + nl
+End Function
+
+'--- Leap Line
+
+Function near& (a As Double, b As Double)
+    near& = Abs(a - b) < .0005
+End Function
+
+' Why the current song can't be a Case of Leap Line's makeMusicIfMissing, one per line.
+Function leapProblems$
+    Dim o As String, nl As String, i As Long, bad As Long, t As String
+    nl = Chr$(10)
+    If sSteps <> 8 Or sBeat <> 2 Then o = o + "the grid must be 4/4 in eighths" + nl
+    If sBars <> 8 Then o = o + "it must have 8 bars" + nl
+    If sLoops = 0 Then o = o + "it must loop" + nl
+    If nTracks <> 1 Then
+        o = o + "it must have exactly one melody track" + nl
+    ElseIf tInst(0) <> 1 And tInst(0) <> 3 And tInst(0) <> 4 And tInst(0) <> 5 Then
+        o = o + "the melody must use Soft lead, Pluck, Bell or Marimba" + nl
+    End If
+    For i = 0 To sBars - 1
+        t = chordType$(sChord(i))
+        If sChord(i) = "x" Or (t <> "" And t <> "m") Then bad = -1
+    Next
+    If bad Then o = o + "chords can only be major or minor" + nl
+    bad = 0
+    For i = 0 To 2
+        If Len(pPat(i)) Mod 8 Then bad = -1
+        If pPat(i) <> repeated$(Left$(pPat(i), 8), Len(pPat(i)) \ 8) Then bad = -1
+    Next
+    If bad Then o = o + "patterns must be one bar long" + nl
+    If onlyHas&(pPat(0), "RFO-") = 0 Then o = o + "the bass can only use root, fifth and octave" + nl
+    If onlyHas&(pPat(1), "012-") = 0 Then o = o + "the arpeggio can only use root, third and fifth" + nl
+    If onlyHas&(pPat(2), "KHB-") = 0 Then o = o + "drums can only be kick and hat" + nl
+    If onlyHas&(pPat(0), "-") = 0 And (pInst(0) <> 2 Or near&(pVol(0), .3#) = 0) Then o = o + "the bass must be Round bass at volume 0.30" + nl
+    If onlyHas&(pPat(1), "-") = 0 And (pInst(1) <> 3 Or near&(pVol(1), .11#) = 0) Then o = o + "the arpeggio must be Pluck at volume 0.11" + nl
+    If onlyHas&(pPat(2), "-") = 0 And near&(pVol(2), 1) = 0 Then o = o + "drums must be at volume 1.00" + nl
+    If near&(sGain, .17#) = 0 Then o = o + "loudness must be 17%" + nl
+    leapProblems$ = o
+End Function
+
+Function leapCode$
+    Dim o As String, nl As String, q As String, i As Long, j As Long, n As Long, nth As Long, bad As String, a As Long, b As Long, t As String, used As Long
+    nl = Chr$(10): q = Chr$(34)
+    o = "' Paste over the matching Case in makeMusicIfMissing (mrJumpS.bas), then delete" + nl + "' that tune's WAV from sfx/ and run the game." + nl
+    For i = 0 To nSongs - 1
+        If picked(i) = 0 Then _Continue
+        loadSong i
+        n = nth: nth = nth + 1
+        If Left$(sFile, 5) = "music" And Len(sFile) > 5 And onlyHas&(Mid$(sFile, 6), "0123456789") Then n = Val(Mid$(sFile, 6))
+        bad = leapProblems$
+        If Len(bad) Then
+            o = o + nl + "' " + q + sTitle + q + " doesn't fit the game's format:" + nl
+            a = 1
+            Do While a <= Len(bad)
+                b = InStr(a, bad, nl)
+                o = o + "'   - " + Mid$(bad, a, b - a) + nl
+                a = b + 1
+            Loop
+            _Continue
+        End If
+        t = noteTokens$(0)
+        used = 0
+        If nCount Then used = nt(nCount - 1).s + nt(nCount - 1).d
+        If used < 64 Then
+            If Len(t) Then t = t + " "
+            t = t + "R:" + num$(64 - used)
+        End If
+        o = o + nl + "        Case " + num$(n) + " ' " + sTitle + nl
+        o = o + "            bpm = " + short$(sBpm) + ": lead = " + num$(tInst(0)) + ": leadVol = " + short$(tVol(0)) + nl
+        o = o + "            chords = " + q
+        For j = 0 To sBars - 1
+            If j Then o = o + " "
+            o = o + sChord(j)
+        Next
+        o = o + q + nl
+        For j = 0 To wrapWords&(t, 100) - 1
+            o = o + "            mel = "
+            If j Then o = o + "mel + "
+            o = o + q + wrapped(j) + q + nl
+        Next
+        o = o + "            bassPat = " + q + Left$(pPat(0), 8) + q + ": arpPat = " + q + Left$(pPat(1), 8) + q + ": drumPat = " + q + Left$(pPat(2), 8) + q + nl
+    Next
+    leapCode$ = o
+End Function
+
+'--- JavaScript
+
+Function jsCode$
+    Dim o As String, nl As String, q As String, i As Long, listed As String, first As String, t As String, bs As String, engine As String
+    nl = Chr$(10): q = Chr$(34): bs = Chr$(92)
+    nameFiles
+    first = "song"
+    For i = 0 To nSongs - 1
+        If picked(i) = 0 Then _Continue
+        If listed = "" Then first = songBase(i)
+        t = replaced$(replaced$(songText(i), bs, bs + bs), "`", bs + "`")
+        t = replaced$(t, "${", bs + "${")
+        listed = listed + "  " + q + songBase(i) + q + ": `" + nl + t + "`," + nl
+    Next
+    engine = between$(_Embedded$("engine"), "function chipEngine() {", "globalThis.chipEngine =")
+    Do While Right$(engine, 1) = nl: engine = Left$(engine, Len(engine) - 1): Loop
+    o = "// Music made with Chiptune Composer. Everything needed is in this file." + nl + "//" + nl
+    o = o + "//   import { songs, chip } from './chipmusic.js';" + nl
+    o = o + "//   const ctx = new AudioContext();           // after a click or key press" + nl
+    o = o + "//   const tune = chip.play(ctx, songs[" + q + first + q + "]);  // tune.stop() ends it" + nl
+    o = o + "//   chip.render(songs[...]) gives the samples (Float32Array, 22050 Hz mono)" + nl + nl
+    o = o + "export const songs = {" + nl + listed + "};" + nl + nl
+    jsCode$ = o + "function chipEngine() {" + engine + nl + nl + "export const chip = chipEngine();" + nl
+End Function
+
+'--- files
+
+' The current song as the bytes of a file. fmt: 0 WAV, 1 8-bit WAV, 2 FLAC, 3 MIDI
+Function songFile$ (fmt As Long, rate As Long)
+    If fmt = 3 Then songFile$ = midiFile$: Exit Function
+    renderSong rate, 0
+    Select Case fmt
+        Case 0: songFile$ = wavFile$(rate, 16)
+        Case 1: songFile$ = wavFile$(rate, 8)
+        Case 2: songFile$ = flacFile$(rate)
+    End Select
+End Function
+
+Function writeAll& (path As String, d As String) ' true if it worked
+    Dim f As Long
+    errNo = 0
+    f = FreeFile
+    Open path For Output As #f
+    If errNo Then Exit Function
+    Close #f
+    Open path For Binary As #f
+    Put #f, , d
+    Close #f
+    writeAll& = errNo = 0
+End Function
+
+Function readAll$ (path As String)
+    Dim f As Long, d As String
+    errNo = 0
+    f = FreeFile
+    Open path For Binary Access Read As #f
+    If errNo Then Exit Function
+    d = Space$(LOF(f))
+    Get #f, , d
+    Close #f
+    readAll$ = d
+End Function
+
+' chiptune-composer --export songs.chip folder [rate]
+' Writes every song in every format, for build scripts. The exit code is 1 if it fails.
+Sub exportAll (songsPath As String, folder As String, rate As Long)
+    Dim i As Long, ok As Long, f As String
+    If _FileExists(songsPath) = 0 Then System 1
+    If Len(addProject$(readAll$(songsPath))) Then System 1
+    If _DirExists(folder) = 0 Then MkDir folder
+    f = folder + "/"
+    ReDim picked(0 To nSongs) As Long
+    For i = 0 To nSongs - 1: picked(i) = -1: Next
+    nameFiles
+    ok = -1
+    For i = 0 To nSongs - 1
+        loadSong i
+        ok = ok And writeAll&(f + songBase(i) + ".wav", songFile$(0, rate))
+        ok = ok And writeAll&(f + songBase(i) + "-8bit.wav", songFile$(1, rate))
+        ok = ok And writeAll&(f + songBase(i) + ".flac", songFile$(2, rate))
+        ok = ok And writeAll&(f + songBase(i) + ".mid", songFile$(3, rate))
+    Next
+    ok = ok And writeAll&(f + "songs.chip", projectText$)
+    ok = ok And writeAll&(f + "chipmusic.bm", qbCode$("sfx", ""))
+    ok = ok And writeAll&(f + "leapline-cases.txt", leapCode$)
+    ok = ok And writeAll&(f + "chipmusic.js", jsCode$)
+    If ok Then System 0 Else System 1
+End Sub
