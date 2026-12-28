@@ -155,10 +155,11 @@
       parts.get(e.part).push(e);
     }
     const chunk = (id, data) => join([new Bytes().str(id).be(data.length, 4).done(), data]);
-    const track = list => { // [tick, bytes], note-offs before note-ons
+    const order = bytes => (bytes[0] & 0xF0) === 0xC0 ? 0 : bytes[0] & 0xF0;
+    const track = list => { // [tick, bytes]; at the same tick: instrument, note-offs, note-ons
       const b = new Bytes();
       let at = 0;
-      list.sort((p, q) => p[0] - q[0] || (p[1][0] & 0xF0) - (q[1][0] & 0xF0));
+      list.sort((p, q) => p[0] - q[0] || order(p[1]) - order(q[1]));
       for (const [tick, bytes] of list) {
         const v = tick - at; at = tick;
         for (let s = 21; s > 0; s -= 7) if (v >> s) b.be(v >> s & 127 | 128, 1);

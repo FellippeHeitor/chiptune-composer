@@ -74,6 +74,18 @@ const tests = {
     if (!spawnSync('unzip', ['-v']).error) execFileSync('unzip', ['-tq', zip]);
     fs.rmSync(dir, { recursive: true });
   },
+  'MIDI sets the instrument before the first note'() {
+    for (const s of songs) {
+      const m = Buffer.from(ChipFiles.midi(s));
+      let at = 14 + 8 + m.readUInt32BE(18); // past the header and the tempo track
+      while (at < m.length) {
+        const status = m[at + 9] & 0xF0, drums = (m[at + 9] & 15) === 9;
+        assert.strictEqual(m[at + 8], 0);
+        assert(drums || status === 0xC0, s.title);
+        at += 8 + m.readUInt32BE(at + 4);
+      }
+    }
+  },
   'MIDI is well formed'() {
     for (const s of songs) {
       const m = Buffer.from(ChipFiles.midi(s));
