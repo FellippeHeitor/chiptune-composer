@@ -291,9 +291,11 @@ End Function
 ' chiptune-composer --export songs.chip folder [rate]
 ' Writes every song in every format, for build scripts. The exit code is 1 if it fails.
 Sub exportAll (songsPath As String, folder As String, rate As Long)
-    Dim i As Long, ok As Long, f As String
+    Dim i As Long, ok As Long, f As String, t As String, about As String, e As String
     If _FileExists(songsPath) = 0 Then System 1
-    If Len(addProject$(readAll$(songsPath))) Then System 1
+    t = songsIn$(songsPath, about, e)
+    If Len(e) Then System 1
+    If Len(addProject$(t)) Then System 1
     If _DirExists(folder) = 0 Then MkDir folder
     f = folder + "/"
     ReDim picked(0 To nSongs) As Long

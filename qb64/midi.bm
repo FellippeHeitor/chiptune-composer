@@ -1,0 +1,310 @@
+' Turns a MIDI file into a song, as js/midi.js does; change both together.
+
+Function byteAt& (d As String, p As Long) ' 0 past the end
+    If p >= 1 And p <= Len(d) Then byteAt& = Asc(d, p)
+End Function
+
+Function bigNum& (d As String, p As Long, n As Long)
+    Dim i As Long, v As _Integer64
+    For i = p To p + n - 1: v = v * 256 + byteAt&(d, i): Next
+    If v > 2000000000 Then v = 2000000000
+    bigNum& = v
+End Function
+
+Function varNum& (d As String, p As Long) ' moves p past it
+    Dim v As Long, b As Long, n As Long
+    Do
+        b = byteAt&(d, p): p = p + 1: n = n + 1
+        v = v * 128 + (b And 127)
+    Loop While b > 127 And n < 4
+    varNum& = v
+End Function
+
+' The program (kind 0) or volume (kind 1) of a channel: the last one before its
+' first note, or else the first one.
+Function midiSetting& (sets() As MidiSetT, n As Long, ch As Long, first As _Integer64, kind As Long, usual As Long)
+    Dim i As Long, v As Long, t As _Integer64, take As Long
+    v = usual: t = -1
+    For i = 0 To n - 1
+        If sets(i).ch = ch And sets(i).kind = kind Then
+            If sets(i).t <= first Then
+                take = t > first Or sets(i).t >= t
+            Else
+                take = t < 0 Or (t > first And sets(i).t < t)
+            End If
+            If take Then v = sets(i).v: t = sets(i).t
+        End If
+    Next
+    midiSetting& = v
+End Function
+
+' The song as text. about is what to tell about it, e what is wrong with the file.
+Function midiSong$ (d As String, path As String, about As String, e As String)
+    Const LOWMIDI = 24, TOPMIDI = 96, MAXBARS = 128, MAXVOICES = 64
+    Dim ppq As Long, at As _Integer64, last As Long, p As Long, isTrack As Long, status As Long, kind As Long, n As Long
+    Dim trk As Long, ch As Long, a As Long, b As Long, i As Long, j As Long, g As Long, k As Long, key1 As Long
+    Dim tick As _Integer64, meterAt As _Integer64, songLen As _Integer64, longest As _Integer64, span As _Integer64
+    Dim noteN As Long, groupN As Long, setN As Long, tempoN As Long, us As Long, before As Long, varies As Long
+    Dim meter As Double, bpm As Double, x As Double, miss As Double, least As Double, loud As Double, vol As Double, kickSum As Double
+    Dim beat As Long, steps As Long, first As Long, songEnd As Long, bars As Long, cut As Long, left As Long, kicks As Long, hasDrums As Long
+    Dim voices As Long, ownN As Long, best As Long, how As Long, far As Long, over As Long, prev As Long, orderN As Long, s As Long, inst As Long, bit As Long
+    Dim o As String, nl As String, programs As String, title As String
+    ReDim notes(0 To 1023) As MidiNoteT, groups(0 To 63) As MidiGroupT, sets(0 To 63) As MidiSetT, tempos(0 To 63) As MidiSetT
+    ReDim opened(0 To 2047) As Long, order(0) As Long, ownLast(0 To MAXVOICES) As Long, ownText(0 To MAXVOICES) As String, ownFirst(0 To MAXVOICES) As Long
+    about = "": e = "": nl = Chr$(10)
+    ppq = bigNum&(d, 13, 2)
+    If ppq = 0 Or ppq >= 32768 Then e = "Its timing is in video frames, not beats": Exit Function
+
+    '--- the events
+    meter = 4: meterAt = -1
+    at = 9 + bigNum&(d, 5, 4)
+    Do While at + 7 <= Len(d)
+        isTrack = Mid$(d, at, 4) = "MTrk"
+        p = at + 8
+        at = at + 8 + bigNum&(d, p - 4, 4)
+        If at > Len(d) + 1 Then at = Len(d) + 1
+        last = at ' the byte after the track
+        If isTrack = 0 Then _Continue
+        tick = 0: status = 0
+        For i = 0 To 2047: opened(i) = -1: Next
+        Do While p < last
+            tick = tick + varNum&(d, p)
+            If byteAt&(d, p) > 127 Then status = byteAt&(d, p): p = p + 1
+            If status < 128 Then Exit Do ' damaged
+            If status >= 240 Then
+                kind = -1
+                If status = 255 Then kind = byteAt&(d, p): p = p + 1
+                n = varNum&(d, p)
+                If kind = 47 Then Exit Do
+                If kind = 81 And bigNum&(d, p, 3) > 0 Then
+                    If tempoN > UBound(tempos) Then ReDim _Preserve tempos(0 To tempoN * 2) As MidiSetT
+                    tempos(tempoN).t = tick: tempos(tempoN).v = bigNum&(d, p, 3)
+                    For i = tempoN To 1 Step -1 ' in order of time
+                        If tempos(i - 1).t <= tempos(i).t Then Exit For
+                        Swap tempos(i - 1), tempos(i)
+                    Next
+                    tempoN = tempoN + 1
+                End If
+                If kind = 88 And (meterAt < 0 Or tick < meterAt) And byteAt&(d, p) > 0 And byteAt&(d, p + 1) < 6 Then
+                    meter = byteAt&(d, p) * 4 / 2 ^ byteAt&(d, p + 1): meterAt = tick
+                End If
+                p = p + n: status = 0
+                _Continue
+            End If
+            ch = status And 15: kind = status \ 16
+            a = byteAt&(d, p) And 127: b = byteAt&(d, p + 1) And 127
+            If kind = 12 Or kind = 13 Then p = p + 1 Else p = p + 2
+            If p > last Then Exit Do
+            If kind = 12 Or (kind = 11 And a = 7) Then
+                If setN > UBound(sets) Then ReDim _Preserve sets(0 To setN * 2) As MidiSetT
+                sets(setN).t = tick: sets(setN).ch = ch
+                If kind = 12 Then sets(setN).kind = 0: sets(setN).v = a Else sets(setN).kind = 1: sets(setN).v = b
+                setN = setN + 1
+            End If
+            If kind = 8 Or kind = 9 Then
+                key1 = a + ch * 128
+                If opened(key1) >= 0 Then notes(opened(key1)).e = tick: opened(key1) = -1
+                If kind = 9 And b > 0 Then
+                    For g = 0 To groupN - 1
+                        If groups(g).trk = trk And groups(g).ch = ch Then Exit For
+                    Next
+                    If g = groupN Then
+                        If groupN > UBound(groups) Then ReDim _Preserve groups(0 To groupN * 2) As MidiGroupT
+                        groups(g).trk = trk: groups(g).ch = ch: groups(g).t = tick
+                        groupN = groupN + 1
+                    End If
+                    groups(g).sum = groups(g).sum + b: groups(g).n = groups(g).n + 1
+                    If noteN > UBound(notes) Then ReDim _Preserve notes(0 To noteN * 2) As MidiNoteT
+                    notes(noteN).t = tick: notes(noteN).k = a: notes(noteN).v = b: notes(noteN).g = g
+                    opened(key1) = noteN
+                    noteN = noteN + 1
+                End If
+            End If
+        Loop
+        For i = 0 To 2047
+            If opened(i) >= 0 Then notes(opened(i)).e = tick
+        Next
+        trk = trk + 1
+    Loop
+    If noteN = 0 Then e = "There are no notes in it": Exit Function
+
+    '--- tempo: the one that lasts longest
+    For i = 0 To noteN - 1
+        If notes(i).e > songLen Then songLen = notes(i).e
+    Next
+    us = 500000: longest = songLen
+    If tempoN Then If tempos(0).t < songLen Then longest = tempos(0).t
+    If longest Then before = us
+    For i = 0 To tempoN - 1
+        span = songLen
+        If i + 1 < tempoN Then If tempos(i + 1).t < songLen Then span = tempos(i + 1).t
+        span = span - tempos(i).t
+        If span > 0 Then
+            If before <> 0 And before <> tempos(i).v Then varies = -1
+            before = tempos(i).v
+            If span > longest Then longest = span: us = tempos(i).v
+        End If
+    Next
+    bpm = Int(60000000000# / us + .5) / 1000
+    If bpm < 20 Then bpm = 20
+    If bpm > 400 Then bpm = 400
+
+    '--- grid: the coarsest one that the notes fit well
+    least = 1000000
+    Do
+        For i = 0 To 4
+            b = Val(Mid$("23468", i + 1, 1))
+            x = meter * b
+            If x <> Int(x) Or x > 32 Then _Continue
+            miss = 0
+            For j = 0 To noteN - 1
+                x = notes(j).t * b / ppq
+                miss = miss + Abs(x - Int(x + .5))
+            Next
+            miss = miss / noteN / b + .003# * b
+            If miss < least Then least = miss: beat = b
+        Next
+        If beat Then Exit Do
+        meter = 4 ' no grid holds such long bars
+    Loop
+    steps = meter * beat
+    first = 2147483647
+    For i = 0 To noteN - 1
+        x = notes(i).t * beat / ppq: notes(i).s = Int(x + .5)
+        x = notes(i).e * beat / ppq: notes(i).d = _Max(1, Int(x + .5) - notes(i).s)
+        first = _Min(first, notes(i).s)
+    Next
+    first = (first \ steps) * steps ' no empty bars at the start
+    For i = 0 To noteN - 1
+        notes(i).s = notes(i).s - first
+        If notes(i).s >= MAXBARS * steps Then
+            cut = -1: notes(i).g = -1
+        ElseIf groups(notes(i).g).ch = 9 Then
+            songEnd = _Max(songEnd, notes(i).s + 1)
+        Else
+            songEnd = _Max(songEnd, notes(i).s + notes(i).d)
+        End If
+    Next
+    bars = _Min(MAXBARS, (songEnd + steps - 1) \ steps)
+
+    '--- melodies play one note at a time, so chords are spread over several
+    title = Mid$(path, _Max(_InStrRev(path, "/"), _InStrRev(path, "\")) + 1)
+    If InStr(title, ".") Then title = Left$(title, _InStrRev(title, ".") - 1)
+    o = "title " + replaced$(replaced$(title, "|", " "), "_", " ") + nl + "bpm " + short$(bpm) + nl
+    o = o + "grid " + num$(steps) + " " + num$(beat) + nl + "bars " + num$(bars) + nl + "chords x" + nl
+    ' the instrument for each of the 128 programs; A is 10, the pad
+    programs = "33333333444455431111111133333333222222221111A335AAAAAAAA88888888"
+    programs = programs + "888888881111111188188888AAAAAAAA44444444333333335555555533333333"
+    ReDim drums(0 To bars * steps) As Long, order(0 To noteN) As Long
+    For g = 0 To groupN - 1
+        loud = midiSetting&(sets(), setN, groups(g).ch, groups(g).t, 1, 100) / 100
+        If groups(g).ch = 9 Then
+            For i = 0 To noteN - 1
+                If notes(i).g = g Then
+                    Select Case notes(i).k
+                        Case 35, 36, 41, 43, 45: bit = 1: kicks = kicks + 1: kickSum = kickSum + (notes(i).v - 40) / 220 * loud / .32#
+                        Case 37 To 40, 47, 48, 50: bit = 4
+                        Case Else: bit = 2
+                    End Select
+                    drums(notes(i).s) = drums(notes(i).s) Or bit: hasDrums = -1
+                End If
+            Next
+            _Continue
+        End If
+        vol = (groups(g).sum / groups(g).n - 40) / 220 * loud
+        If vol < .03# Then vol = .03#
+        If vol > .6# Then vol = .6#
+        vol = Int(vol * 100 + .5) / 100
+        inst = Val("&H" + Mid$(programs, midiSetting&(sets(), setN, groups(g).ch, groups(g).t, 0, 0) + 1, 1))
+        orderN = 0
+        For i = 0 To noteN - 1
+            If notes(i).g = g Then
+                Do While notes(i).k < LOWMIDI: notes(i).k = notes(i).k + 12: Loop ' onto the piano roll
+                Do While notes(i).k > TOPMIDI: notes(i).k = notes(i).k - 12: Loop
+                For j = orderN To 1 Step -1 ' by start, then from the highest
+                    k = order(j - 1)
+                    If notes(k).s < notes(i).s Or (notes(k).s = notes(i).s And notes(k).k >= notes(i).k) Then Exit For
+                    order(j) = k
+                Next
+                order(j) = i: orderN = orderN + 1
+            End If
+        Next
+        ownN = 0: prev = -1
+        For j = 0 To orderN - 1
+            i = order(j): notes(i).after = -1
+            If prev >= 0 Then
+                If notes(prev).s = notes(i).s And notes(prev).k = notes(i).k Then notes(prev).d = _Max(notes(prev).d, notes(i).d): _Continue
+            End If
+            best = -1: how = 100000
+            For a = 0 To ownN - 1
+                k = ownLast(a): over = notes(k).s + notes(k).d - notes(i).s
+                If over > 1 Or notes(k).s = notes(i).s Then _Continue
+                far = Abs(notes(k).k - notes(i).k)
+                If over = 1 Then far = far + 1000 ' a small overlap is cut, if it must be
+                If far < how Then how = far: best = a
+            Next
+            If best < 0 Then
+                If voices = MAXVOICES Then left = left + 1: _Continue
+                voices = voices + 1
+                best = ownN: ownN = ownN + 1: ownFirst(best) = i
+            Else
+                If how >= 1000 Then notes(ownLast(best)).d = notes(ownLast(best)).d - 1
+                notes(ownLast(best)).after = i
+            End If
+            ownLast(best) = i: prev = i
+        Next
+        For a = 0 To ownN - 1
+            o = o + "notes " + num$(inst) + " " + short$(vol)
+            s = 0: i = ownFirst(a)
+            Do While i >= 0
+                If notes(i).s > s Then o = o + " R:" + num$(notes(i).s - s)
+                o = o + " " + noteName$(notes(i).k) + ":" + num$(notes(i).d)
+                s = notes(i).s + notes(i).d
+                i = notes(i).after
+            Loop
+            o = o + nl
+        Next
+    Next
+
+    '--- the drums become the shortest pattern that repeats
+    If hasDrums Then
+        n = steps
+        Do
+            For i = n To bars * steps - 1
+                If drums(i) <> drums(i - n) Then Exit For
+            Next
+            If i >= bars * steps Then Exit Do
+            n = n + steps
+        Loop
+        vol = 1
+        If kicks Then
+            vol = kickSum / kicks
+            If vol < .3# Then vol = .3#
+            If vol > 1.5# Then vol = 1.5#
+            vol = Int(vol * 20 + .5) / 20
+        End If
+        o = o + "drums " + short$(vol) + " "
+        For i = 0 To n - 1: o = o + Mid$("-KHBSZXA", drums(i) + 1, 1): Next
+        o = o + nl
+    End If
+    If voices = 1 Then about = "1 melody"
+    If voices > 1 Then about = num$(voices) + " melodies"
+    If hasDrums Then
+        If voices Then about = about + " and "
+        about = about + "drums"
+    End If
+    about = about + "."
+    If varies Then about = about + " Its tempo changes were left out."
+    If cut Then about = about + " It was cut after" + Str$(MAXBARS) + " bars."
+    If left Then about = about + Str$(left) + " notes didn't fit."
+    midiSong$ = o
+End Function
+
+' The songs in a file, as text.
+Function songsIn$ (path As String, about As String, e As String)
+    Dim t As String
+    about = "": e = ""
+    t = readAll$(path)
+    If Left$(t, 4) = "MThd" Then t = midiSong$(t, path, about, e)
+    songsIn$ = t
+End Function

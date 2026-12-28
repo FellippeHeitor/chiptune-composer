@@ -4,7 +4,7 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const P = globalThis.ChipPlayer, STORE = 'chiptune-composer';
-  const KEYS = 58, TOP = 96, LOW = 36, ROW = 15, PROW = 17; // highest and lowest note, row heights
+  const KEYS = 58, TOP = 96, LOW = 24, ROW = 15, PROW = 17; // highest and lowest note, row heights
   const NOTE_COLORS = ['#f08c2e', '#f3c13a', '#e8533a', '#e58fb0', '#b9d66b', '#d9a07a'];
   const PART_COLORS = { bass: '#4c9be0', arp: '#6fbf73', drums: '#c5b3a3' };
   const GRIDS = [['4/4, eighths', 8, 2], ['4/4, sixteenths', 16, 4], ['3/4, eighths', 6, 2], ['3/4, sixteenths', 12, 4], ['4/4, triplets', 12, 3]];
@@ -669,10 +669,12 @@
   $('open').onclick = () => $('picker').click();
   async function openFile(f) {
     try {
-      const list = readProject(await f.text());
+      const data = new Uint8Array(await f.arrayBuffer());
+      const midi = ChipMidi.is(data) ? ChipMidi.read(data, f.name) : null;
+      const list = readProject(midi ? midi.text : new TextDecoder().decode(data));
       const at = songs.length;
       songs.push(...list); choose(at); commit(); scrollToNotes();
-      toast(`Added ${list.length} song${list.length > 1 ? 's' : ''} from ${f.name}`);
+      toast(midi ? `Added ${f.name}: ${midi.about}` : `Added ${list.length} song${list.length > 1 ? 's' : ''} from ${f.name}`);
     } catch (e) { toast(`Can't open ${f.name}: ${e.message}`); }
   }
   $('picker').onchange = async e => { const f = e.target.files[0]; if (f) await openFile(f); e.target.value = ''; };

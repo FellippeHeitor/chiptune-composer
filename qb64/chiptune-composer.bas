@@ -16,7 +16,7 @@ Const BASSPART = 100, ARPPART = 101, DRUMPART = 102
 
 Const MAXKEPT = 500 ' earlier versions on disk
 
-Const KEYSW = 58, TOPKEY = 96, LOWKEY = 36, ROWH = 15, PROWH = 17 ' highest and lowest note, row heights
+Const KEYSW = 58, TOPKEY = 96, LOWKEY = 24, ROWH = 15, PROWH = 17 ' highest and lowest note, row heights
 Const SIDEW = 190, PAD = 16, RULERH = 21, CHORDH = 40, PATSH = 233, BARH = 10
 
 Const BGCOLOR = &HFF1D1714~&, PANELCOLOR = &HFF2B221D~&, RAISECOLOR = &HFF3B2F28~&, LINECOLOR = &HFF54443A~&
@@ -40,6 +40,19 @@ Type EventT
 End Type
 Type MadeT ' a note kept in pool()
     As Long k, inst, d, rate, ofs, n
+End Type
+
+Type MidiNoteT ' for midi.bm: ticks, key, velocity, group, then steps and the next note of its melody
+    As _Integer64 t, e
+    As Long k, v, g, s, d, after
+End Type
+Type MidiGroupT ' the notes of one channel in one track
+    As _Integer64 t
+    As Long trk, ch, sum, n
+End Type
+Type MidiSetT
+    As _Integer64 t
+    As Long ch, kind, v
 End Type
 
 ' the song being worked on
@@ -322,12 +335,12 @@ Function freeFileName$ ' musicN not used yet
 End Function
 
 Sub openFile (path As String)
-    Dim e As String, had As Long, name1 As String, n As Long, t As String
+    Dim e As String, had As Long, name1 As String, n As Long, t As String, about As String
     If _FileExists(path) = 0 Then Exit Sub
     name1 = Mid$(path, _Max(_InStrRev(path, "/"), _InStrRev(path, "\")) + 1)
     had = nSongs
-    t = readAll$(path)
-    e = addProject$(t)
+    t = songsIn$(path, about, e)
+    If e = "" Then e = addProject$(t)
     If Len(e) Then
         loadSong cur
         toast "Can't open " + name1 + ": " + e
@@ -337,12 +350,13 @@ Sub openFile (path As String)
     choose had
     nextWhat = "Opened " + replaced$(name1, "|", " ")
     commit
+    If Len(about) Then toast "Added " + name1 + ": " + about: Exit Sub
     If n = 1 Then toast "Added 1 song from " + name1 Else toast "Added " + num$(n) + " songs from " + name1
 End Sub
 
 Sub askOpen
     Dim p As String
-    p = _OpenFileDialog$("Open songs", "", "*.chip|*.txt", "Songs")
+    p = _OpenFileDialog$("Open songs", "", "*.chip|*.txt|*.mid|*.midi", "Songs and MIDI files")
     afterDialog
     If Len(p) Then openFile p
 End Sub
@@ -1504,4 +1518,5 @@ End Sub
 '$Include:'song.bm'
 '$Include:'sound.bm'
 '$Include:'export.bm'
+'$Include:'midi.bm'
 '$Include:'history.bm'

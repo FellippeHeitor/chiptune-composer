@@ -7,7 +7,7 @@
 const assert = require('assert'), fs = require('fs'), os = require('os'), path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 const root = path.join(__dirname, '..');
-for (const f of ['js/engine', 'js/examples', 'js/qb-runtime', 'js/codegen', 'js/encoders']) require(path.join(root, f));
+for (const f of ['js/engine', 'js/examples', 'js/qb-runtime', 'js/codegen', 'js/encoders', 'js/midi']) require(path.join(root, f));
 
 const split = text => text.trim().split(/^(?=title )/m).map(Chip.parse);
 const write = list => list.map(Chip.format).join('\n');
@@ -101,6 +101,19 @@ test('bad songs are refused', () => {
   }
 });
 
+test('MIDI files are read as the browser version does', () => {
+  const { files } = require('./midi-files.js');
+  songs.slice(0, 3).forEach((s, i) => { files['own' + i] = Buffer.from(ChipFiles.midi(s)); });
+  for (const n in files) {
+    const file = path.join(dir, `my_${n}.mid`), out = path.join(dir, 'midi');
+    fs.writeFileSync(file, files[n]);
+    assert.strictEqual(spawnSync(app, ['--export', file, out]).status, 0, n);
+    assert.strictEqual(fs.readFileSync(path.join(out, 'songs.chip'), 'utf8'), Chip.format(Chip.parse(ChipMidi.read(files[n], `my_${n}.mid`).text)), n);
+  }
+  fs.writeFileSync(path.join(dir, 'bad.mid'), 'MThd');
+  assert.strictEqual(spawnSync(app, ['--export', path.join(dir, 'bad.mid'), path.join(dir, 'bad')]).status, 1);
+});
+
 //--- the editor
 
 // Each line of a script is one frame (see readScript in qb64/ui.bm).
@@ -190,6 +203,13 @@ test('selecting, copying and pasting notes', () => {
   same('s8.chip', edit(cut), 'delete');
   same('s9.chip', edit(s => { s.notes[0].notes = []; }), 'select all');
   same('sa.chip', edit(s => { s.notes[0].notes.shift(); }), 'Shift and click');
+});
+test('opening a MIDI file', () => {
+  fs.writeFileSync(path.join(dir, 'my_tune.mid'), Buffer.from(ChipFiles.midi(examples[0])));
+  script(['open @my_tune.mid', 'shot @midi.png', 'dump @m.chip']);
+  const list = after('m.chip');
+  assert.deepStrictEqual(list.map(s => s.title), [...examples.map(s => s.title), 'my tune']);
+  assert(list.at(-1).notes.some(t => JSON.stringify(t) === JSON.stringify(examples[0].notes[0])));
 });
 test('work is kept between runs', () => {
   const store = path.join(dir, 'store');

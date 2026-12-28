@@ -40,6 +40,11 @@ For build scripts, this writes every song in every format, with no window:
 chiptune-composer --export songs.chip folder [22050 or 44100]
 ```
 
+**Open** also takes MIDI files. Each becomes a new song: chords are spread over
+several melodies, channel 10 becomes the drum pattern, and notes snap to the
+grid that fits best. A song has one tempo and at most 128 bars; the rest is left
+out. The chords row starts empty.
+
 ## Composing
 
 - **Chords:** one per bar. The bass and arpeggio follow them, and the piano
@@ -121,6 +126,7 @@ notes 1 .26 E5:2 R:2 ...  instrument, volume, note:steps; one line per melody
 | `js/qb-runtime.js` | the same synthesizer in BASIC; **change both together**, and `qb64/sound.bm` |
 | `js/codegen.js` | the code exports |
 | `js/encoders.js` | WAV, FLAC, MIDI and ZIP writers, and the MP3/OGG wrapper |
+| `js/midi.js` | reads MIDI files; **change it together with** `qb64/midi.bm` |
 | `js/player.js`, `js/app.js` | playback and the editor |
 | `qb64/chiptune-composer.bas` | the native version: the editor. It embeds `engine.js`, `qb-runtime.js` and `examples.js` when compiled |
 | `qb64/song.bm`, `sound.bm`, `export.bm`, `ui.bm`, `history.bm` | its song format, synthesizer and audio files, code exports, widgets, and earlier versions and crash recovery |

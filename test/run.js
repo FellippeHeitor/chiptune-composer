@@ -3,7 +3,7 @@
 const assert = require('assert'), fs = require('fs'), os = require('os'), path = require('path'), vm = require('vm');
 const { execFileSync, spawnSync } = require('child_process');
 const root = path.join(__dirname, '..');
-for (const f of ['js/engine', 'js/examples', 'js/qb-runtime', 'js/codegen', 'js/encoders']) require(path.join(root, f));
+for (const f of ['js/engine', 'js/examples', 'js/qb-runtime', 'js/codegen', 'js/encoders', 'js/midi']) require(path.join(root, f));
 vm.runInThisContext(fs.readFileSync(path.join(root, 'vendor/wasm-media-encoders.js'), 'utf8'));
 
 const songs = ChipExamples.trim().split(/\n\s*\n/).map(Chip.parse);
@@ -85,6 +85,34 @@ const tests = {
         at += 8 + m.readUInt32BE(at + 4);
       }
     }
+  },
+  'MIDI files made here come back the same'() {
+    for (const s of songs) {
+      const got = Chip.parse(ChipMidi.read(ChipFiles.midi(s), s.title + '.mid').text);
+      const sound = song => Chip.events(song).map(e => [e.s, e.k, e.inst].join()).sort();
+      assert.deepStrictEqual(sound(got), sound(s), s.title);
+      assert.strictEqual(got.bars, s.bars);
+      assert(Math.abs(got.bpm - s.bpm) < .01);
+      s.notes.forEach(t => assert(got.notes.some(o => JSON.stringify(o) === JSON.stringify(t)), s.title));
+    }
+  },
+  'MIDI files made elsewhere'() {
+    const { files, file } = require('./midi-files.js'), get = n => ChipMidi.read(files[n], 'my_' + n + '.mid');
+    const song = n => Chip.parse(get(n).text), tunes = s => s.notes.map(t => t.notes.map(n => `${n.s}:${n.d}:${n.k}`).join(' '));
+    for (const n in files) assert.doesNotThrow(() => song(n), n);
+    const w = song('waltz');
+    assert.deepStrictEqual([w.title, w.bpm, w.steps, w.beat, w.bars], ['my waltz', 150, 6, 2, 2]);
+    assert.deepStrictEqual(tunes(w), ['0:6:67 6:6:67', '0:6:64 6:6:64', '0:6:60 6:6:60', '0:2:31 6:2:31']);
+    assert.deepStrictEqual(w.notes.map(t => t.inst), [10, 10, 10, 2]);
+    assert.deepStrictEqual(tunes(song('running')), ['0:1:72 1:1:74 2:2:76']);
+    assert.strictEqual(song('triplets').beat, 3);
+    assert.deepStrictEqual([song('human').beat, song('human').notes.length], [4, 1]);
+    assert.strictEqual(song('drums').drums.pat, 'BHHHAHHH');
+    assert.strictEqual(song('long').bars, 128);
+    assert.match(get('long').about, /tempo changes.*cut after 128 bars/);
+    assert.deepStrictEqual([song('odd').steps, song('odd').bars], [7, 3]);
+    assert.match(get('crowd').about, /64 melodies.*notes didn't fit/);
+    for (const bad of [Buffer.from('MThd'), file([[]]), file([], 0xE728)]) assert.throws(() => ChipMidi.read(bad, 'x'));
   },
   'MIDI is well formed'() {
     for (const s of songs) {

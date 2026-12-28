@@ -149,6 +149,7 @@ Sub readScript
             nKeys = Len(w)
         Case "wait": _Delay Val(nextWord$(ln, p))
         Case "shot": _SaveImage nextWord$(ln, p)
+        Case "open": openFile nextWord$(ln, p)
         Case "dump": i = writeAll&(nextWord$(ln, p), projectText$)
         Case "state": i = writeAll&(nextWord$(ln, p), "playing" + Str$(tune > 0) + " song" + Str$(cur) + " start" + Str$(startStep) + " modal " + modal + Chr$(10))
     End Select
