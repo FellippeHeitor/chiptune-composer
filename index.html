@@ -52,11 +52,17 @@
     <div id="tools">
       <div class="group" role="group" aria-label="Tool">
         <button id="draw" aria-pressed="true">Draw</button>
+        <button id="select" aria-pressed="false">Select</button>
         <button id="pan" aria-pressed="false">Scroll</button>
       </div>
       <div class="group">
-        <button id="up" title="Move the selected melody up a semitone (Shift: an octave)">Pitch +</button>
-        <button id="down" title="Move the selected melody down a semitone (Shift: an octave)">Pitch −</button>
+        <button id="cut" title="Ctrl+X">Cut</button>
+        <button id="copynotes" title="Ctrl+C">Copy</button>
+        <button id="paste" title="Ctrl+V: after what was copied, or where you click the ruler">Paste</button>
+      </div>
+      <div class="group">
+        <button id="up" title="Move the selected notes, or the whole melody, up a semitone (Shift: an octave)">Pitch +</button>
+        <button id="down" title="Move the selected notes, or the whole melody, down a semitone (Shift: an octave)">Pitch −</button>
       </div>
       <div class="group">
         <button id="zoomout" aria-label="Zoom out">−</button><span>Zoom</span><button id="zoomin" aria-label="Zoom in">+</button>

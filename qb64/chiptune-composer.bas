@@ -32,7 +32,7 @@ $Else
 $End If
 
 Type NoteT
-    As Long trk, s, d, k ' melody, start and length in steps, MIDI note
+    As Long trk, s, d, k, sel ' melody, start and length in steps, MIDI note, selected
 End Type
 Type EventT
     As Long s, d, k, inst, part
@@ -82,11 +82,15 @@ ReDim Shared rowStart(0 To 99) As Long, rowEnd(0 To 99) As Long
 Dim Shared As Long fSmall, fBody, fBold, fTitle, fMono
 
 ' the timeline
-Dim Shared As Long scrW, scrH, cellW, scrollX, scrollY, stripX, songsTop, panTool
+Dim Shared As Long scrW, scrH, cellW, scrollX, scrollY, stripX, songsTop, tool ' tool: 0 draw, 1 scroll, 2 select
 Dim Shared As Long tlX, tlY, tlW, rollY, rollH, patY
 Dim Shared As Long wasCount, dragNote, dragGrab, dragAt, dragKey, dragStart, dragLen, dragMoved, dragSized, dragLast, dragLastKey, brushRow, brushOn, panX, panY
 Dim Shared As String dragMode
 ReDim Shared was(0 To 255) As NoteT
+
+' copied notes, and the step where they would be pasted
+ReDim Shared clipNote(0) As NoteT
+Dim Shared As Long clipN, clipBeat, pasteAt, placedAt, boxAdd
 
 Dim As String cmd, e
 Dim As Long i, canvas, old, w, h
@@ -288,7 +292,7 @@ End Sub
 Sub choose (i As Long) ' shows a song
     Dim p As Long
     stopPlay
-    cur = i: track = 0: startStep = 0: solo = -1
+    cur = i: track = 0: startStep = 0: pasteAt = 0: solo = -1
     For p = 0 To DRUMPART: muted(p) = 0: Next
     loadSong cur
     refresh
@@ -419,9 +423,19 @@ Sub frame
                     If (k = 122 Or k = 90) And keyShift = 0 Then travel 0
                     If (k = 122 Or k = 90) And keyShift Then travel 1
                     If k = 121 Then travel 1
+                    If active = "" Then
+                        If k = 97 Or k = 65 Then selectAll
+                        If k = 99 Or k = 67 Then copyNotes 0
+                        If k = 120 Or k = 88 Then copyNotes -1
+                        If k = 118 Or k = 86 Then pasteNotes
+                    End If
                 End If
             ElseIf k = 32 And focus = "" Then
                 togglePlay
+            ElseIf (k = 8 Or k = 21248) And focus = "" And active = "" Then
+                removeSelected
+            ElseIf k = 27 And active = "" Then
+                deselect
             End If
         Next
     End If
@@ -592,7 +606,7 @@ Sub drawSettings
     If i >= 0 And i <= 4 And i <> sel Then
         If tune > 0 Then tuneStep = tuneStep * sBeat / gridBeat&(i) ' keeps its place
         regrid gridSteps&(i), gridBeat&(i)
-        startStep = 0
+        startStep = 0: pasteAt = 0
         commit
     End If
     x = x + 170
@@ -655,6 +669,7 @@ Sub drawTracks ' one row that scrolls sideways when it doesn't fit
         If nTracks > MAXTRACK Then
             toast "At most" + Str$(MAXTRACK + 1) + " melodies fit in a song"
         Else
+            deselect
             tInst(nTracks) = 1: tVol(nTracks) = .2
             nTracks = nTracks + 1: track = nTracks - 1
             commit
@@ -682,7 +697,7 @@ Function trackCard& (part As Long, cap As String, x As Long, y As Long, w As Lon
         vol = tVol(part): inst = tInst(part)
         If hot&(x, y, 94, 38) Then
             cursorWant = "link"
-            If mPress Then track = part: dirty = -1
+            If mPress And track <> part Then deselect: track = part: dirty = -1
         End If
     Else
         vol = pVol(p): inst = pInst(p)
@@ -717,6 +732,7 @@ Function trackCard& (part As Long, cap As String, x As Long, y As Long, w As Lon
     End If
     If p < 0 Then
         If button&(id + "x", bx + 94, y + 42, 26, 27, "X", 0, fSmall) Then
+            deselect
             For i = nCount - 1 To 0 Step -1
                 If nt(i).trk = part Then removeNote i Else If nt(i).trk > part Then nt(i).trk = nt(i).trk - 1
             Next
@@ -743,35 +759,124 @@ Function trackCard& (part As Long, cap As String, x As Long, y As Long, w As Lon
 End Function
 
 Sub transpose (by As Long)
-    Dim i As Long, found As Long
+    Dim i As Long, found As Long, all As Long
+    all = selCount& = 0
     For i = 0 To nCount - 1
-        If nt(i).trk = track Then
+        If nt(i).trk = track And (all Or nt(i).sel) Then
             found = -1
             If nt(i).k + by > TOPKEY Or nt(i).k + by < LOWKEY Then toast "That would go off the keyboard": Exit Sub
         End If
     Next
     If found = 0 Then Exit Sub
     For i = 0 To nCount - 1
-        If nt(i).trk = track Then nt(i).k = nt(i).k + by
+        If nt(i).trk = track And (all Or nt(i).sel) Then nt(i).k = nt(i).k + by
     Next
     commit
 End Sub
 
+'--- selected notes: only the current melody has any
+
+Function selCount&
+    Dim i As Long, n As Long
+    For i = 0 To nCount - 1
+        If nt(i).sel Then n = n + 1
+    Next
+    selCount& = n
+End Function
+
+Sub deselect
+    Dim i As Long
+    For i = 0 To nCount - 1: nt(i).sel = 0: Next
+    dirty = -1
+End Sub
+
+Sub selectAll
+    Dim i As Long
+    For i = 0 To nCount - 1: nt(i).sel = nt(i).trk = track: Next
+    dirty = -1
+End Sub
+
+Sub removeSelected
+    Dim i As Long
+    If selCount& = 0 Then Exit Sub
+    For i = nCount - 1 To 0 Step -1
+        If nt(i).sel Then removeNote i
+    Next
+    commit
+End Sub
+
+Function wholeBars& (n As Long)
+    wholeBars& = ((n + sSteps - 1) \ sSteps) * sSteps ' * goes before \
+End Function
+
+Sub copyNotes (cut As Long)
+    Dim i As Long, from As Long
+    If selCount& = 0 Then Exit Sub
+    ReDim clipNote(0 To nCount) As NoteT
+    clipN = 0: clipBeat = sBeat
+    For i = 0 To nCount - 1
+        If nt(i).sel Then clipNote(clipN) = nt(i): clipN = clipN + 1
+    Next
+    from = clipNote(0).s
+    For i = 0 To clipN - 1: clipNote(i).s = clipNote(i).s - from: Next
+    pasteAt = from ' and after a copy, the same place in a later bar
+    If cut Then removeSelected Else pasteAt = from + wholeBars&(clipNote(clipN - 1).s + clipNote(clipN - 1).d)
+    dirty = -1
+End Sub
+
+Sub pasteNotes
+    Dim i As Long, s As Long, d As Long, songEnd As Long, f As Double, left As Long, from As Long
+    If clipN = 0 Then Exit Sub
+    songEnd = sBars * sSteps: from = pasteAt
+    If from >= songEnd Then toast "No room to paste there. Add bars, or click the ruler to choose a place.": Exit Sub
+    deselect
+    needMelody
+    f = sBeat / clipBeat ' the other song's grid may be finer
+    For i = 0 To clipN - 1
+        s = from + Int(clipNote(i).s * f + .5): d = _Max(1, Int(clipNote(i).d * f + .5))
+        If s < songEnd Then
+            placeNote track, s, _Min(d, songEnd - s), clipNote(i).k
+            nt(placedAt).sel = -1
+        Else
+            left = left + 1
+        End If
+    Next
+    pasteAt = from + wholeBars&(s + d - from)
+    commit
+    If from * cellW < scrollX Or from * cellW > scrollX + tlW - KEYSW - 60 Then scrollX = from * cellW - 20
+    If left Then toast "The song ends before the last of those notes. Add bars to fit them all."
+End Sub
+
+Sub needMelody
+    If nTracks = 0 Then nTracks = 1: tInst(0) = 1: tVol(0) = .26: track = 0
+End Sub
+
 Sub drawTools
-    Dim x As Long, y As Long, by As Long, t As String
+    Dim x As Long, y As Long, by As Long, t As String, look As Long
     x = tlX: y = 232
     by = 1: If keyShift Then by = 12
     fillRect tlX, y, tlW, tlY - y, BGCOLOR
-    If button&("draw", x, y, 58, 32, "Draw", -2 * (panTool = 0), fBody) Then panTool = 0
-    If button&("pan", x + 64, y, 62, 32, "Scroll", -2 * (panTool <> 0), fBody) Then panTool = -1
-    If button&("up", x + 140, y, 70, 32, "Pitch +", 0, fBody) Then transpose by
-    If button&("down", x + 216, y, 70, 32, "Pitch -", 0, fBody) Then transpose -by
-    If button&("zoomout", x + 300, y, 32, 32, "-", 0, fBody) Then zoom 1 / 1.3
-    textAt x + 340, y + 16, "Zoom", fBody, INKCOLOR
-    If button&("zoomin", x + 390, y, 32, 32, "+", 0, fBody) Then zoom 1.3
-    t = "Drag to draw a note, drag its right edge to resize it, click it to remove it. Brighter rows fit the chord."
-    If panTool Then t = "Drag to scroll. Switch to Draw to edit."
-    textAt x + 436, y + 16, fitted$(t, tlW - 436, fSmall), fSmall, SOFTCOLOR
+    If button&("draw", x, y, 56, 32, "Draw", -2 * (tool = 0), fBody) Then tool = 0
+    If button&("select", x + 62, y, 60, 32, "Select", -2 * (tool = 2), fBody) Then tool = 2
+    If button&("pan", x + 128, y, 60, 32, "Scroll", -2 * (tool = 1), fBody) Then tool = 1
+    look = 0: If selCount& = 0 Then look = 4
+    If button&("cut", x + 202, y, 46, 32, "Cut", look, fBody) Then copyNotes -1
+    If button&("copynotes", x + 254, y, 54, 32, "Copy", look, fBody) Then copyNotes 0
+    look = 0: If clipN = 0 Then look = 4
+    If button&("paste", x + 314, y, 56, 32, "Paste", look, fBody) Then pasteNotes
+    If button&("up", x + 384, y, 66, 32, "Pitch +", 0, fBody) Then transpose by
+    If button&("down", x + 456, y, 66, 32, "Pitch -", 0, fBody) Then transpose -by
+    If button&("zoomout", x + 536, y, 32, 32, "-", 0, fBody) Then zoom 1 / 1.3
+    textAt x + 576, y + 16, "Zoom", fBody, INKCOLOR
+    If button&("zoomin", x + 628, y, 32, 32, "+", 0, fBody) Then zoom 1.3
+    If tlW < 850 Then Exit Sub ' no room for hints
+    Select Case tool
+        Case 0: t = "Drag to draw or resize a note, click it to remove it.|Shift and drag selects. Brighter rows fit the chord."
+        Case 1: t = "Drag to scroll.|Switch to Draw to edit."
+        Case 2: t = "Drag around notes to select, drag one to move them.|Paste goes after the copy, or where you click the ruler."
+    End Select
+    textAt x + 670, y + 7, fitted$(itemOf$(t, 0), tlW - 670, fSmall), fSmall, SOFTCOLOR
+    textAt x + 670, y + 24, fitted$(itemOf$(t, 1), tlW - 670, fSmall), fSmall, SOFTCOLOR
 End Sub
 
 Sub zoom (by As Double)
@@ -889,10 +994,18 @@ Sub drawTimeline
         y = rollY + (TOPKEY - nt(i).k) * ROWH - scrollY
         If x > tlX + tlW Or x2 < tlX + KEYSW Or y < rollY - ROWH Or y > rollY + rollH Then _Continue
         a = 1: If isSilent&(track) Then a = .45
+        If nt(i).sel Then roundRect _Max(x - 1, tlX + KEYSW - 6), y - 1, _Min(x2 + 1, tlX + tlW) - _Max(x - 1, tlX + KEYSW - 6), ROWH + 2, 4, &HFFFFFFFF~&
         noteBox nt(i).s, nt(i).d, y + 1, ROWH - 2, partColor~&(track), a
         If x2 < tlX + tlW Then fillRect x2 - 6, y + 3, 2, ROWH - 6, _RGBA32(0, 0, 0, 85) ' resize edge
         If x2 - x > 30 And x + 28 < tlX + tlW Then textAt x + 5, y + ROWH \ 2 + 1, noteName$(nt(i).k), fSmall, BGCOLOR
     Next
+    If active = "box" Then
+        x = _Max(stepX&(_Min(dragAt, dragLast)), tlX + KEYSW - 6): x2 = _Min(stepX&(_Max(dragAt, dragLast) + 1), tlX + tlW)
+        y = rollY + (TOPKEY - _Max(dragKey, dragLastKey)) * ROWH - scrollY
+        i = (Abs(dragKey - dragLastKey) + 1) * ROWH
+        fillRect x, y, x2 - x, i, _RGBA32(255, 255, 255, 34)
+        If x2 > x Then Line (x, y)-(x2 - 1, y + i - 1), &HFFFFFFFF~&, B
+    End If
 
     ' patterns: each repeats through the song, the repeats are paler
     fillRect tlX, rollY + rollH, tlW, scrH - rollY - rollH, BGCOLOR
@@ -1007,14 +1120,14 @@ Sub timelineInput
     End If
 
     If inRoll And active = "" Then
-        If panTool Then
+        If tool = 1 Then
             cursorWant = "move"
         ElseIf mx < tlX + KEYSW Then
             cursorWant = "link"
         ElseIf at < songEnd Then
             cursorWant = "crosshair"
             hit = noteAt&(track, at, k)
-            If hit >= 0 Then If onEdge&(hit, mx) Then cursorWant = "horizontal" Else cursorWant = "move"
+            If hit >= 0 Then If tool = 0 And onEdge&(hit, mx) Then cursorWant = "horizontal" Else cursorWant = "move"
         End If
     End If
 
@@ -1029,7 +1142,7 @@ Sub timelineInput
             active = "keys"
             n = 1: If nTracks Then n = tInst(track)
             If k >= LOWKEY And k <= TOPKEY Then preview k, n, .3
-        ElseIf panTool And (inRoll Or inPat) Then
+        ElseIf tool = 1 And (inRoll Or inPat) Then
             active = "pan": panX = mx: panY = my
         ElseIf inRoll And at >= 0 And at < songEnd And k >= LOWKEY And k <= TOPKEY Then
             startDrag at, k
@@ -1039,14 +1152,14 @@ Sub timelineInput
             Next
         End If
     End If
-    If rPress And active = "" And inRoll And panTool = 0 And mx >= tlX + KEYSW Then
+    If rPress And active = "" And inRoll And tool <> 1 And mx >= tlX + KEYSW Then
         hit = noteAt&(track, at, k)
         If hit >= 0 Then removeNote hit: commit
     End If
 
     Select Case active
         Case "ruler"
-            startStep = _Max(0, _Min(songEnd - 1, at)): dirty = -1
+            startStep = _Max(0, _Min(songEnd - 1, at)): pasteAt = startStep: dirty = -1
             If mRelease And tune > 0 Then startPlay startStep
         Case "vbar"
             scrollY = (my - rollY) / rollH * (TOPKEY - LOWKEY + 1) * ROWH - rollH / 2: dirty = -1
@@ -1056,10 +1169,20 @@ Sub timelineInput
         Case "pan"
             scrollX = scrollX + panX - mx: scrollY = scrollY + panY - my
             panX = mx: panY = my: dirty = -1
+        Case "box" ' selects what it touches, on top of what Shift kept
+            dragLast = _Max(0, _Min(songEnd - 1, at)): dragLastKey = _Max(LOWKEY, _Min(TOPKEY, k))
+            For r = 0 To nCount - 1
+                hit = nt(r).trk = track And nt(r).s <= _Max(dragAt, dragLast) And nt(r).s + nt(r).d > _Min(dragAt, dragLast)
+                hit = hit And nt(r).k >= _Min(dragKey, dragLastKey) And nt(r).k <= _Max(dragKey, dragLastKey)
+                nt(r).sel = hit Or (boxAdd And was(r).sel)
+            Next
+            dirty = -1
         Case "drag"
             moveDrag _Max(0, _Min(songEnd - 1, at)), k
             If mRelease Then
-                If dragMoved = 0 Then
+                If dragMoved = 0 And tool = 2 Then
+                    deselect: nt(dragNote).sel = -1
+                ElseIf dragMoved = 0 Then
                     If dragMode = "move" Then restoreNotes: removeNote dragNote ' a plain click removes it
                 ElseIf dragMode <> "move" Then
                     lastLen = dragLen
@@ -1073,14 +1196,27 @@ Sub timelineInput
 End Sub
 
 Sub startDrag (at As Long, k As Long)
-    If nTracks = 0 Then nTracks = 1: tInst(0) = 1: tVol(0) = .26: track = 0
+    Dim picking As Long
+    picking = tool = 2 Or keyShift
+    dragNote = noteAt&(track, at, k)
+    If dragNote >= 0 Then
+        If keyShift Then nt(dragNote).sel = Not nt(dragNote).sel: active = "swallow": dirty = -1: Exit Sub
+        If nt(dragNote).sel = 0 Then deselect: nt(dragNote).sel = tool = 2
+    ElseIf picking Then
+        keepNotes
+        active = "box": boxAdd = keyShift
+        dragAt = at: dragKey = k: dragLast = at: dragLastKey = k
+        Exit Sub
+    Else
+        deselect
+    End If
+    needMelody
     active = "drag"
     keepNotes
-    dragNote = noteAt&(track, at, k)
     dragAt = at: dragKey = k: dragLast = at: dragLastKey = k: dragSized = 0: dragMoved = 0
     If dragNote >= 0 Then
         dragGrab = at - nt(dragNote).s
-        If onEdge&(dragNote, mx) Then dragMode = "size" Else dragMode = "move"
+        If tool = 0 And onEdge&(dragNote, mx) Then dragMode = "size" Else dragMode = "move"
         dragLen = nt(dragNote).d
     Else
         dragMode = "new": dragStart = at: dragMoved = -1
@@ -1099,28 +1235,52 @@ Sub moveDrag (at As Long, k As Long)
 End Sub
 
 Sub applyDrag (at As Long, k As Long)
-    Dim s As Long, d As Long, kk As Long, songEnd As Long
+    Dim s As Long, d As Long, kk As Long, songEnd As Long, r As Long
     songEnd = sBars * sSteps
     restoreNotes
+    If dragMode = "move" Then
+        moveNotes at - dragGrab - nt(dragNote).s, k - nt(dragNote).k
+        buildEvents
+        dirty = -1
+        Exit Sub
+    End If
     If dragMode = "new" Then
         If at <> dragAt Then dragSized = -1
         s = dragStart: kk = dragKey
         If dragSized Then d = _Max(1, at - s + 1) Else d = dragLen
     Else
         s = nt(dragNote).s: d = nt(dragNote).d: kk = nt(dragNote).k
+        r = nt(dragNote).sel
         removeNote dragNote
-        If dragMode = "size" Then
-            d = _Max(1, at - s + 1)
-        Else
-            s = _Max(0, _Min(songEnd - d, at - dragGrab))
-            kk = _Max(LOWKEY, _Min(TOPKEY, k))
-        End If
+        d = _Max(1, at - s + 1)
     End If
     d = _Min(d, songEnd - s)
     placeNote track, s, d, kk
+    nt(placedAt).sel = r
     dragLen = d
     buildEvents
     dirty = -1
+End Sub
+
+Sub moveNotes (byS As Long, byK As Long) ' the dragged note and the selected ones, as far as all of them can go
+    Dim i As Long, s As Long, k As Long, loS As Long, hiS As Long, loK As Long, hiK As Long
+    loS = -was(dragNote).s: hiS = sBars * sSteps - was(dragNote).s - was(dragNote).d
+    loK = LOWKEY - was(dragNote).k: hiK = TOPKEY - was(dragNote).k
+    For i = wasCount - 1 To 0 Step -1
+        If i = dragNote Or was(i).sel Then
+            loS = _Max(loS, -was(i).s): hiS = _Min(hiS, sBars * sSteps - was(i).s - was(i).d)
+            loK = _Max(loK, LOWKEY - was(i).k): hiK = _Min(hiK, TOPKEY - was(i).k)
+            removeNote i
+        End If
+    Next
+    s = _Max(loS, _Min(hiS, byS))
+    k = _Max(_Min(0, loK), _Min(_Max(0, hiK), byK))
+    For i = 0 To wasCount - 1
+        If i = dragNote Or was(i).sel Then
+            placeNote track, was(i).s + s, was(i).d, was(i).k + k
+            nt(placedAt).sel = was(i).sel
+        End If
+    Next
 End Sub
 
 Sub dab (at As Long) ' the first dab decides whether the brush draws or erases

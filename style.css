@@ -75,7 +75,7 @@ nav .group button { flex: 1; padding: 6px 4px; font-size: 13px; }
 #space { position: relative; }
 #rollcanvas { position: sticky; top: 0; left: 0; }
 canvas { display: block; }
-#rollcanvas.draw, #pat.draw, #ruler { touch-action: none; }
+#rollcanvas:not(.pan), #pat:not(.pan), #ruler { touch-action: none; }
 
 dialog { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 20px; width: min(760px, calc(100vw - 24px)); max-height: calc(100% - 24px); }
 #chorddlg { width: min(420px, calc(100vw - 24px)); }

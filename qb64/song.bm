@@ -279,7 +279,7 @@ End Function
 
 Sub addNote (trk As Long, s As Long, d As Long, k As Long) ' at the end of the list
     If nCount > UBound(nt) Then ReDim _Preserve nt(0 To nCount * 2) As NoteT
-    nt(nCount).trk = trk: nt(nCount).s = s: nt(nCount).d = d: nt(nCount).k = k
+    nt(nCount).trk = trk: nt(nCount).s = s: nt(nCount).d = d: nt(nCount).k = k: nt(nCount).sel = 0
     nCount = nCount + 1
 End Sub
 
@@ -306,6 +306,7 @@ Sub placeNote (trk As Long, s As Long, d As Long, k As Long)
         Swap nt(i), nt(i - 1)
         i = i - 1
     Loop
+    placedAt = i
 End Sub
 
 Function noteAt& (trk As Long, s As Long, k As Long) ' -1 if there is none

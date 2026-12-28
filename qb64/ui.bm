@@ -136,7 +136,7 @@ Sub readScript
     keyMod = 0: keyShift = 0
     Select Case nextWord$(ln, p)
         Case "move": mx = Val(nextWord$(ln, p)): my = Val(nextWord$(ln, p))
-        Case "down": mDown = -1: mPress = -1
+        Case "down": mDown = -1: mPress = -1: keyShift = nextWord$(ln, p) = "shift"
         Case "up": mDown = 0: mRelease = -1
         Case "right": rPress = -1
         Case "wheel": wheelY = Val(nextWord$(ln, p)): wheelX = Val(nextWord$(ln, p))

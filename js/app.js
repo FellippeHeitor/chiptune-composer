@@ -26,7 +26,8 @@
 
   let songs, cur = 0, track = 0, saved, undo = [], redo = [];
   let muted = new Set(), solo = null; // parts of the current song, for listening only
-  let startStep = 0, cell = 24, tool = 'draw', lastLen = 2, chordBar = 0;
+  let startStep = 0, cell = 24, tool = 'draw', lastLen = 2, chordBar = 0; // tool: draw, select or pan
+  let clip = null, pasteAt = 0; // copied notes, and the step where they would be pasted
   try {
     songs = readProject(localStorage.getItem(STORE));
     cur = Math.min(songs.length - 1, Number(localStorage.getItem(STORE + '-song')) || 0);
@@ -62,7 +63,8 @@
     store(); refresh();
   }
   function choose(i) { // everything that belongs to the song being shown
-    cur = i; track = 0; startStep = 0; muted = new Set(); solo = null;
+    deselect();
+    cur = i; track = 0; startStep = pasteAt = 0; muted = new Set(); solo = null;
     P.stop();
   }
   let soundTimer;
@@ -174,7 +176,7 @@
         if (at < newSteps) place(t, { s: Math.floor(n.s / old) * newSteps + at, d: Math.max(1, Math.round(n.d * k)), k: n.k });
       }
     }
-    trim(s); startStep = 0;
+    trim(s); startStep = pasteAt = 0;
   }
   // Puts a note in a track, which plays one at a time: it cuts what it overlaps.
   function place(t, n) {
@@ -196,7 +198,7 @@
       if (typeof part === 'number') {
         title.title = 'Edit this melody'; title.setAttribute('aria-pressed', part === track);
         title.style.cssText = 'background:none;color:inherit';
-        title.onclick = () => { track = part; showTracks(); draw(); };
+        title.onclick = () => { if (part !== track) deselect(); track = part; showTracks(); draw(); };
       } else title.disabled = true, title.style.opacity = 1;
       let pick = el('span');
       if (data.inst) {
@@ -217,7 +219,7 @@
         toggle('Solo', solo === part, 'Only while listening here; exports have every part', () => { solo = solo === part ? null : part; }));
       if (typeof part === 'number') {
         buttons.append(el('button', { textContent: '✕', title: 'Delete this track', ariaLabel: 'Delete ' + name, onclick: () => {
-          s.notes.splice(part, 1); muted = new Set(); solo = null; commit();
+          deselect(); s.notes.splice(part, 1); muted = new Set(); solo = null; commit();
         } }));
       } else {
         const len = el('select', { ariaLabel: name + ' pattern length', title: 'Pattern length' },
@@ -230,19 +232,59 @@
       kids.push(c);
     };
     s.notes.forEach((t, i) => card(i, 'Melody ' + (i + 1), t));
-    kids.push(el('button', { id: 'addtrack', textContent: '+ Melody', onclick: () => { s.notes.push({ inst: 1, vol: .2, notes: [] }); track = s.notes.length - 1; commit(); } }));
+    kids.push(el('button', { id: 'addtrack', textContent: '+ Melody', onclick: () => { deselect(); s.notes.push({ inst: 1, vol: .2, notes: [] }); track = s.notes.length - 1; commit(); } }));
     card('bass', 'Bass', s.bass); card('arp', 'Arpeggio', s.arp); card('drums', 'Drums', s.drums);
     $('tracks').replaceChildren(...kids);
   }
   function transpose(by) {
     const t = song().notes[track];
     if (!t || !t.notes.length) return;
-    if (t.notes.some(n => n.k + by > TOP || n.k + by < LOW)) return toast('That would go off the keyboard');
-    for (const n of t.notes) n.k += by;
+    const list = selected().length ? selected() : t.notes;
+    if (list.some(n => n.k + by > TOP || n.k + by < LOW)) return toast('That would go off the keyboard');
+    for (const n of list) n.k += by;
     commit();
   }
   $('up').onclick = e => transpose(e.shiftKey ? 12 : 1);
   $('down').onclick = e => transpose(e.shiftKey ? -12 : -1);
+
+  //--- selected notes: those of the current melody that have sel
+
+  const selected = () => (song().notes[track]?.notes || []).filter(n => n.sel);
+  function deselect() { for (const s of songs) for (const t of s.notes) for (const n of t.notes) delete n.sel; }
+  function selectAll() { for (const n of song().notes[track]?.notes || []) n.sel = true; draw(); }
+  function removeSelected() {
+    const t = song().notes[track];
+    if (!selected().length) return;
+    t.notes = t.notes.filter(n => !n.sel);
+    commit();
+  }
+  const wholeBars = n => Math.ceil(n / song().steps) * song().steps;
+  function copyNotes(cut) {
+    const list = selected();
+    if (!list.length) return;
+    const from = list[0].s, last = list[list.length - 1];
+    clip = { beat: song().beat, notes: list.map(n => ({ s: n.s - from, d: n.d, k: n.k })) };
+    pasteAt = cut ? from : from + wholeBars(last.s + last.d - from); // the same place in a later bar
+    if (cut) removeSelected(); else draw();
+  }
+  function pasteNotes() {
+    if (!clip) return;
+    const f = song().beat / clip.beat, end = steps(); // the other song's grid may be finer
+    const all = clip.notes.map(n => ({ s: pasteAt + Math.round(n.s * f), d: Math.max(1, Math.round(n.d * f)), k: n.k, sel: true }));
+    const list = all.filter(n => n.s < end), last = all[all.length - 1];
+    if (!list.length) return toast('No room to paste there. Add bars, or click the ruler to choose a place.');
+    deselect();
+    if (!song().notes.length) { song().notes.push({ inst: 1, vol: .26, notes: [] }); track = 0; }
+    for (const n of list) { n.d = Math.min(n.d, end - n.s); place(song().notes[track], n); }
+    const x = pasteAt * cell;
+    pasteAt += wholeBars(last.s + last.d - pasteAt);
+    commit();
+    if (x < roll.scrollLeft || x > roll.scrollLeft + roll.clientWidth - KEYS - 60) roll.scrollLeft = x - 20;
+    if (list.length < all.length) toast('The song ends before the last of those notes. Add bars to fit them all.');
+  }
+  $('cut').onclick = () => copyNotes(true);
+  $('copynotes').onclick = () => copyNotes(false);
+  $('paste').onclick = pasteNotes;
 
   //--- drawing
 
@@ -275,7 +317,10 @@
     draw();
   }
   let queued = false;
-  function draw() { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; paint(); }); } }
+  function draw() {
+    $('cut').disabled = $('copynotes').disabled = !selected().length; $('paste').disabled = !clip;
+    if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; paint(); }); }
+  }
   function box(g, x, y, w, h, color, alpha = 1) {
     g.globalAlpha = alpha; g.fillStyle = color;
     g.beginPath(); g.roundRect(x, y, w, h, 3); g.fill();
@@ -336,9 +381,15 @@
     }
     for (const n of s.notes[track]?.notes || []) {
       const x = KEYS + n.s * cell - sx, nw = n.d * cell - 2;
+      if (n.sel) box(g, x - 1, y(n.k) - 1, nw + 4, ROW + 2, '#fff');
       box(g, x + 1, y(n.k) + 1, nw, ROW - 2, colorOf(track), skip(track) ? .45 : 1);
       g.fillStyle = '#0005'; g.fillRect(x + nw - 4, y(n.k) + 3, 2, ROW - 6); // resize edge
       if (nw > 28) { g.fillStyle = '#1d1714'; g.fillText(Chip.noteName(n.k), x + 5, y(n.k) + ROW / 2 + 1); }
+    }
+    if (drag?.mode === 'box') {
+      const { a, b, lo, hi } = drag.area, x = KEYS + a * cell - sx, bw = (b - a + 1) * cell, bh = (hi - lo + 1) * ROW;
+      g.fillStyle = '#ffffff22'; g.fillRect(x, y(hi), bw, bh);
+      g.strokeStyle = '#fff'; g.strokeRect(x + .5, y(hi) + .5, bw - 1, bh - 1);
     }
     playhead(g, KEYS, H, sx);
     for (let k = TOP; k >= LOW; k--) {
@@ -400,8 +451,10 @@
     if (k < LOW || k > TOP) return;
     let t = song().notes[track];
     if (p.x < KEYS) { P.preview(k, t ? t.inst : 1, .3); return; }
-    if (tool !== 'draw' || e.button > 2 || e.button === 1) return;
+    if (tool === 'pan' || e.button > 2 || e.button === 1) return;
     if (p.step < 0 || p.step >= steps()) return;
+    const selecting = tool === 'select' || e.shiftKey;
+    if (!t && selecting) return;
     if (!t) { t = { inst: 1, vol: .26, notes: [] }; song().notes.push(t); track = 0; }
     capture(e); roll.focus({ preventScroll: true });
     const at = Math.floor(p.step), hit = t.notes.find(n => n.k === k && at >= n.s && at < n.s + n.d);
@@ -409,9 +462,15 @@
       if (hit) { t.notes = t.notes.filter(n => n !== hit); commit(); }
       return;
     }
+    if (hit && e.shiftKey) { hit.sel = !hit.sel; draw(); return; }
+    const edge = hit && !selecting && (hit.s + hit.d - p.step) * cell < Math.min(9, cell * .4);
+    if (!e.shiftKey && !hit?.sel) deselect();
+    if (hit && selecting) hit.sel = true;
     const before = t.notes.map(n => ({ ...n }));
-    if (hit) {
-      const edge = (hit.s + hit.d - p.step) * cell < Math.min(9, cell * .4);
+    if (!hit && selecting) {
+      drag = { t, before, at, k, mode: 'box' };
+      apply(at, k);
+    } else if (hit) {
       drag = { t, i: t.notes.indexOf(hit), before, grab: at - hit.s, mode: edge ? 'size' : 'move', moved: false, at, k };
     } else {
       drag = { t, i: -1, before, start: at, k, at, mode: 'new', moved: true, len: Math.min(lastLen, steps() - at) };
@@ -422,13 +481,27 @@
   });
   function apply(at, k) { // redo the drag from the notes as they were
     const { t } = drag;
+    if (drag.mode === 'box') { // selects what it touches, on top of what Shift kept
+      const [a, b] = [drag.at, at].sort((p, q) => p - q), [lo, hi] = [drag.k, Math.max(LOW, Math.min(TOP, k))].sort((p, q) => p - q);
+      drag.area = { a, b, lo, hi };
+      t.notes.forEach((n, i) => { n.sel = drag.before[i].sel || (n.s <= b && n.s + n.d > a && n.k >= lo && n.k <= hi); });
+      return;
+    }
+    if (drag.mode === 'move') { // with every other selected note
+      const lead = drag.before[drag.i], goes = n => n === lead || n.sel, copy = n => ({ ...n });
+      const list = drag.before.filter(goes).map(copy), limit = (v, lo, hi) => Math.max(Math.min(0, lo), Math.min(Math.max(0, hi), v));
+      const by = limit(at - drag.grab - lead.s, -list[0].s, steps() - Math.max(...list.map(n => n.s + n.d)));
+      const up = limit(k - lead.k, LOW - Math.min(...list.map(n => n.k)), TOP - Math.max(...list.map(n => n.k)));
+      t.notes = drag.before.filter(n => !goes(n)).map(copy);
+      for (const n of list) { n.s += by; n.k += up; place(t, n); }
+      return;
+    }
     t.notes = drag.before.map(n => ({ ...n }));
     let n = t.notes[drag.i];
     if (drag.mode === 'new') {
       n = { s: drag.start, d: at === drag.at && !drag.sized ? drag.len : Math.max(1, at - drag.start + 1), k: drag.k };
       if (at !== drag.at) drag.sized = true;
-    } else if (drag.mode === 'size') n.d = Math.max(1, at - n.s + 1);
-    else { n.s = Math.max(0, Math.min(steps() - n.d, at - drag.grab)); n.k = Math.max(LOW, Math.min(TOP, k)); }
+    } else n.d = Math.max(1, at - n.s + 1);
     n.d = Math.min(n.d, steps() - n.s);
     place(t, n);
     drag.len2 = n.d;
@@ -438,7 +511,7 @@
     if (!drag) {
       const t = song().notes[track], k = TOP - Math.floor((p.y + roll.scrollTop) / ROW);
       const hit = t && t.notes.find(n => n.k === k && p.step >= n.s && p.step < n.s + n.d);
-      rc.style.cursor = tool !== 'draw' ? 'grab' : p.x < KEYS ? 'pointer' : !hit ? 'crosshair' : (hit.s + hit.d - p.step) * cell < Math.min(9, cell * .4) ? 'ew-resize' : 'move';
+      rc.style.cursor = tool === 'pan' ? 'grab' : p.x < KEYS ? 'pointer' : !hit ? 'crosshair' : tool === 'draw' && (hit.s + hit.d - p.step) * cell < Math.min(9, cell * .4) ? 'ew-resize' : 'move';
       return;
     }
     const at = Math.max(0, Math.min(steps() - 1, Math.floor(p.step))), k = TOP - Math.floor((p.y + roll.scrollTop) / ROW);
@@ -452,6 +525,8 @@
   function drop(e) {
     if (!drag) return;
     if (e.type === 'pointercancel') drag.t.notes = drag.before;
+    else if (drag.mode === 'box') { drag = null; draw(); return; }
+    else if (!drag.moved && tool === 'select') { deselect(); drag.t.notes[drag.i].sel = true; }
     else if (!drag.moved) { if (drag.mode === 'move') drag.t.notes.splice(drag.i, 1); } // a plain click removes it
     else if (drag.mode !== 'move') lastLen = drag.len2;
     drag = null;
@@ -480,7 +555,7 @@
     vis = Chip.events(s); draw();
   }
   pc.addEventListener('pointerdown', e => {
-    if (tool !== 'draw' || e.button) return;
+    if (tool === 'pan' || e.button) return;
     const y = spot(e, pc, 0).y;
     const row = ROWS.findIndex((_, r) => { const top = r * PROW + (r > 4 ? 6 : 0) + (r > 9 ? 6 : 0); return y >= top && y < top + PROW; });
     if (row < 0) return;
@@ -510,13 +585,15 @@
 
   function setTool(t) {
     tool = t;
-    $('draw').setAttribute('aria-pressed', t === 'draw'); $('pan').setAttribute('aria-pressed', t === 'pan');
+    for (const id of ['draw', 'select', 'pan']) $(id).setAttribute('aria-pressed', t === id);
     rc.className = pc.className = t;
     $('hint').textContent = t === 'draw'
-      ? 'Drag to draw a note, drag its right edge to resize it, click it to remove it. Brighter rows fit the chord.'
+      ? 'Drag to draw a note, drag its right edge to resize it, click it to remove it. Shift and drag selects. Brighter rows fit the chord.'
+      : t === 'select' ? 'Drag around notes to select them, then drag one to move them all. Shift adds more. Paste goes after what you copied, or where you click the ruler.'
       : 'Drag to scroll. Switch to Draw to edit.';
   }
   $('draw').onclick = () => setTool('draw');
+  $('select').onclick = () => setTool('select');
   $('pan').onclick = () => setTool('pan');
   function zoom(by) {
     const mid = (roll.scrollLeft + roll.clientWidth / 2) / cell;
@@ -527,7 +604,7 @@
   $('zoomout').onclick = () => zoom(1 / 1.3);
 
   const ruler = $('ruler');
-  const seek = e => { startStep = Math.max(0, Math.min(steps() - 1, Math.floor(spot(e, ruler, 0).step))); draw(); };
+  const seek = e => { startStep = pasteAt = Math.max(0, Math.min(steps() - 1, Math.floor(spot(e, ruler, 0).step))); draw(); };
   ruler.addEventListener('pointerdown', e => { capture(e); seek(e); });
   ruler.addEventListener('pointermove', e => { if (e.buttons) seek(e); });
   ruler.addEventListener('pointerup', () => { if (P.playing) play(); showPlay(); });
@@ -669,6 +746,12 @@
     if (mod && (key === 'z' || key === 'y')) {
       e.preventDefault();
       if (key === 'y' || e.shiftKey) travel(redo, undo); else travel(undo, redo);
+    } else if (drag) { // not while notes are being dragged
+    } else if (mod && key === 'a') { e.preventDefault(); selectAll();
+    } else if (mod && (key === 'c' || key === 'x') && selected().length) { e.preventDefault(); copyNotes(key === 'x');
+    } else if (mod && key === 'v') { e.preventDefault(); pasteNotes();
+    } else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeSelected();
+    } else if (e.key === 'Escape') { deselect(); draw();
     } else if (e.key === ' ' && !mod && !e.target.matches('select')) { e.preventDefault(); if (!e.repeat) togglePlay(); }
   });
   // Space plays; it must not also press the button that was clicked last

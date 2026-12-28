@@ -46,6 +46,12 @@ chiptune-composer --export songs.chip folder [22050 or 44100]
   roll highlights the notes that fit.
 - **Melodies:** drag to draw a note, drag its right edge to resize it, click it
   to remove it. A melody plays one note at a time; add more melodies for harmony.
+- **Select, copy and paste:** with **Select**, or holding Shift while drawing,
+  drag around notes of the melody. Drag one to move them all; Pitch + and −
+  change only them. Ctrl (Cmd on a Mac) with C, X, V and A copies, cuts, pastes
+  and selects all; Delete removes. Paste goes after what you copied, in the same
+  place in the bar, or where you click the ruler. It works across melodies and
+  songs.
 - **Bass, arpeggio and drums:** patterns of 1, 2, 4 or 8 bars that repeat
   through the song. A note lasts until the next one in the bar, or until Stop.
 - **Ruler:** click to choose where Play starts. Space plays and stops.

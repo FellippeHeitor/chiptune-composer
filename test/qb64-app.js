@@ -153,6 +153,44 @@ test('the editor', () => {
   assert.match(fs.readFileSync(path.join(dir, 'play.txt'), 'utf8'), /playing-1 song 1/);
   assert.match(fs.readFileSync(path.join(dir, 'stop.txt'), 'utf8'), /playing 0/);
 });
+test('selecting, copying and pasting notes', () => {
+  const [bx, by] = at(3, 84), [ex, ey] = at(0, 72), [gx, gy] = at(1, 76), [hx, hy] = at(9, 77);
+  const ruler = s => click(X + s * CELL + 5, 272 + 10), selectTool = click(206 + 90, 248);
+  const first = s => s.notes[0].notes.filter(n => n.s < 4).map(n => ({ ...n }));
+  const box = [`move ${bx} ${by}`, 'down', `move ${ex} ${ey}`, 'up']; // the notes that sound in steps 0 to 3
+  script([
+    ...selectTool, ...box, 'shot @s0.png', 'mod 99', 'mod 118', 'dump @s1.chip', // copies to the next bar
+    'mod 118', 'dump @s2.chip', 'mod 122', 'mod 122', 'dump @s3.chip', // and the one after it
+    ...box, 'mod 120', 'dump @s4.chip', 'mod 118', 'dump @s5.chip', 'mod 122', 'mod 122', // cut, and back in its place
+    ...box, 'mod 99', ...ruler(16), 'mod 118', 'dump @s6.chip', 'mod 122', // at the ruler
+    ...box, `move ${gx} ${gy}`, 'down', `move ${hx} ${hy}`, 'up', 'dump @s7.chip', 'mod 122', // moved together
+    ...box, 'key 8', 'dump @s8.chip', 'mod 122',
+    'mod 97', 'key 21248', 'dump @s9.chip', 'mod 122',
+    ...click(206 + 28, 248), // Draw: Shift and click selects one
+    `move ${x1} ${y1}`, 'down shift', 'up', 'key 8', 'dump @sa.chip',
+  ]);
+  const edit = f => { const list = split(ChipExamples); f(list[0]); return list; };
+  const put = (s, from, up = 0) => { // as place() does
+    for (const n of first(split(ChipExamples)[0]).map(n => ({ s: n.s + from, d: n.d, k: n.k + up }))) {
+      const t = s.notes[0];
+      t.notes = t.notes.filter(o => o.s < n.s || o.s >= n.s + n.d);
+      for (const o of t.notes) if (o.s < n.s) o.d = Math.min(o.d, n.s - o.s);
+      t.notes.push(n); t.notes.sort((a, b) => a.s - b.s);
+    }
+  };
+  const cut = s => { s.notes[0].notes = s.notes[0].notes.filter(n => n.s >= 4); };
+  const same = (a, b, what) => assert.strictEqual(write(after(a)), write(b), what);
+  same('s1.chip', edit(s => put(s, 8)), 'paste');
+  same('s2.chip', edit(s => { put(s, 8); put(s, 16); }), 'paste again');
+  same('s3.chip', examples, 'undo');
+  same('s4.chip', edit(cut), 'cut');
+  same('s5.chip', examples, 'cut and paste');
+  same('s6.chip', edit(s => put(s, 16)), 'paste at the ruler');
+  same('s7.chip', edit(s => { cut(s); put(s, 8, 1); }), 'move');
+  same('s8.chip', edit(cut), 'delete');
+  same('s9.chip', edit(s => { s.notes[0].notes = []; }), 'select all');
+  same('sa.chip', edit(s => { s.notes[0].notes.shift(); }), 'Shift and click');
+});
 test('work is kept between runs', () => {
   const store = path.join(dir, 'store');
   script([...click(30, 830), ...click(x1, y1), 'dump @a.chip', 'state @a.txt'], store);
